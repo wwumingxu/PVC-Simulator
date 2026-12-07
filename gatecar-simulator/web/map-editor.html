@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>打开地图编辑器 · 智能车仿真</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"></head>
+<body class="mode-home"><main class="mode-picker"><p class="eyebrow">智能车仿真台</p><h1>地图编辑器</h1>
+<p id="message" role="status">正在连接本机地图编辑器…</p>
+<a id="retry" href="map-editor.html" hidden><b>重新连接</b><span>编辑器启动后，点击这里。</span></a>
+<a href="./index.html"><b>返回视觉仿真</b></a></main>
+<script type="module">
+const local=['127.0.0.1','localhost','[::1]'].includes(location.hostname);
+async function editor(base){
+ try{
+   const r=await fetch(new URL('/api/editor/status',base),{cache:'no-store',signal:AbortSignal.timeout(1200)});
+   if(!r.ok)return;
+   const status=await r.json();if(!status.available)return;
+   if(!status.course_library){
+     const catalog=await fetch(new URL('/api/editor/courses',base),{cache:'no-store',signal:AbortSignal.timeout(1200)});
+     if(!catalog.ok||!Array.isArray((await catalog.json()).courses))return;
+   }
+   return new URL('/editor/',base).href;
+ }catch{}
+}
+let url=await editor(location.origin);
+if(!url&&local){
+ const destinations=[8871,8881,8882,8883].map(n=>`http://127.0.0.1:${n}`).filter(x=>x!==location.origin);
+ url=(await Promise.all(destinations.map(editor))).find(Boolean);
+}
+if(url){
+ const target=new URL(url),source=new URLSearchParams(location.search);
+ for(const key of ['from','course','preset','view'])if(source.has(key))target.searchParams.set(key,source.get(key));
+ location.replace(target.href);
+}
+else{
+ document.getElementById('message').textContent='请使用项目启动器启动仿真服务，然后打开服务首页的地图编辑器。';
+ document.getElementById('retry').hidden=false;
+}
+</script></body></html>

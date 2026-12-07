@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#152b37"><title>赛道拼装台 · GateCar</title>
+  <link rel="stylesheet" href="workshop.css?v=7">
+  <link rel="stylesheet" href="preview.css?v=2">
+  <script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>
+  <script defer src="pieces.js?v=9"></script><script defer src="feature-ui.js?v=1"></script><script defer src="project-files.js?v=2"></script><script defer src="workshop.js?v=13"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <symbol id="i-mark" viewBox="0 0 40 40"><path d="M6 29h10a5 5 0 0 0 5-5v-9a6 6 0 0 1 6-6h7M6 21h5a3 3 0 0 0 3-3v-4A12 12 0 0 1 26 2h8" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3.5"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3zM3 7V5h7l2 2h7"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+      <symbol id="i-cursor" viewBox="0 0 24 24"><path d="m5 3 14 10-7 1-3 7z"/></symbol>
+      <symbol id="i-pan" viewBox="0 0 24 24"><path d="M8 11V7a1.5 1.5 0 0 1 3 0v4-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v6c0 4-2 7-6 7h-1c-3 0-4-1-6-4l-3-5c-1-2 1-3 2-2l2 2"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="m8 4-5 5 5 5M4 9h9a7 7 0 0 1 7 7v3"/></symbol>
+      <symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 4 5 5-5 5m4-5h-9a7 7 0 0 0-7 7v3"/></symbol>
+      <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="i-join" viewBox="0 0 24 24"><path d="m8 16-2 2a3 3 0 0 1-4-4l5-5a3 3 0 0 1 4 0m2 6a3 3 0 0 0 4 0l5-5a3 3 0 0 0-4-4l-2 2M8 16l8-8"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m4 20 4-1 12-12-3-3L5 16z"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><path d="M8 8h12v13H8zM16 5V3H4v13h2"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/></symbol>
+    </defs>
+  </svg>
+  <header class="mast">
+    <div class="brand"><div class="brand-icon"><svg><use href="#i-mark"/></svg></div><div><a id="returnSimulation" href="/simulator.html?mode=vision&amp;preset=ustb-reference&amp;view=top">← 返回仿真</a><h1>赛道拼装台</h1></div></div>
+    <nav class="file-actions" aria-label="项目操作">
+      <details class="menu" id="newMenu"><summary><svg class="ic"><use href="#i-plus"/></svg>新建<svg class="ic down"><use href="#i-down"/></svg></summary>
+        <div class="menu-body"><span class="menu-label">从这里开始</span>
+          <button id="newEmpty">空白画布 <small>从第一块元件开始</small></button>
+          <button id="newOval">基础椭圆 <small>直道和回头弯 · 已闭合</small></button>
+          <button id="newExample">环岛练习场 <small>带单侧环岛 · 已闭合</small></button>
+          <button id="newCross">十字练习场 <small>两次直穿同一个路口</small></button>
+        </div>
+      </details>
+      <details class="menu" id="fileMenu"><summary><svg class="ic"><use href="#i-file"/></svg>文件<svg class="ic down"><use href="#i-down"/></svg></summary>
+        <div class="menu-body"><span class="menu-label">拼装工程</span>
+          <button id="saveDraft">保存可编辑工程 <small>存入项目的 exports 文件夹，未闭合也能保存</small></button>
+          <button id="loadDraft">打开工程文件…</button>
+          <div class="menu-rule"></div><button id="exportTrack">导出仿真地图 JSON</button>
+          <button id="exportPng" disabled>导出赛道 PNG <small>保存整张俯视图，未闭合也能导出</small></button>
+        </div>
+      </details>
+      <button type="button" id="freePreviewButton" aria-haspopup="dialog">赛道库 · 自由预览</button>
+      <button class="trial" id="tryTrack"><span class="play-mark">▶</span>去仿真试跑<svg class="ic"><use href="#i-arrow"/></svg></button>
+    </nav>
+    <input id="draftFile" type="file" accept=".json,application/json" hidden>
+  </header>
+  <main class="workspace">
+    <aside class="panel library" aria-labelledby="libraryTitle">
+      <div class="panel-head"><span class="eyebrow">01 / LIBRARY</span><h2 id="libraryTitle">元件库</h2><p>点选再放置，也可以直接拖入。</p></div>
+      <div id="palette"></div>
+      <div class="append-box"><button id="append"><svg class="ic"><use href="#i-join"/></svg><span>接到开口</span></button><p id="appendHelp">先选一种元件，再快速续接。</p></div>
+    </aside>
+    <section class="panel stage" aria-label="赛道画布">
+      <div class="stage-head">
+        <div class="stage-document"><span class="eyebrow">02 / LAYOUT</span><label class="name-wrap"><input id="docName" aria-label="赛道名称" maxlength="80" autocomplete="off" spellcheck="false"><svg class="ic"><use href="#i-pencil"/></svg></label></div>
+        <div class="history"><span id="saveState">草稿</span><button class="iconbtn" id="undo" title="撤销 (Ctrl+Z)" aria-label="撤销"><svg class="ic"><use href="#i-undo"/></svg></button><button class="iconbtn" id="redo" title="重做 (Ctrl+Shift+Z)" aria-label="重做"><svg class="ic"><use href="#i-redo"/></svg></button></div>
+      </div>
+      <div class="board-frame">
+        <div class="board-heading"><i></i> 俯视画布</div>
+        <div class="board-tools"><button id="toolSelect" class="iconbtn" title="选择和移动元件 (V)；右键或 Esc 取消选择" aria-label="选择和移动元件" aria-pressed="true"><svg class="ic"><use href="#i-cursor"/></svg></button><button id="toolPan" class="iconbtn" title="平移画布 (H / 按住空格拖动)" aria-label="平移画布" aria-pressed="false"><svg class="ic"><use href="#i-pan"/></svg></button></div>
+        <svg id="board" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="group" aria-label="拼装画布：拖直道端部手柄伸缩，拖路面移动，右键或 Esc 取消选择">
+          <defs>
+            <pattern id="minorGrid" x="0" y="0" width=".25" height=".25" patternUnits="userSpaceOnUse"><path d="M.25 0H0V.25" fill="none" stroke="#32505b" stroke-width=".55" vector-effect="non-scaling-stroke"/></pattern>
+            <pattern id="majorGrid" x="0" y="0" width="1" height="1" patternUnits="userSpaceOnUse"><rect width="1" height="1" fill="url(#minorGrid)"/><path d="M1 0H0V1" fill="none" stroke="#48636b" stroke-width=".95" vector-effect="non-scaling-stroke"/></pattern>
+            <pattern id="checks" x="0" y="0" width=".10" height=".10" patternUnits="userSpaceOnUse"><rect width=".10" height=".10" fill="#f5faf8"/><path d="M0 0h.05v.05H0zm.05.05h.05v.05H.05z" fill="#253d49"/></pattern>
+          </defs>
+          <rect id="gridPlane" fill="url(#majorGrid)"/>
+          <g id="roadsLayer"></g><g id="hitsLayer"></g><g id="featuresLayer"></g><g id="portsLayer"></g><g id="previewLayer" pointer-events="none"></g><g id="resizeLayer"></g>
+        </svg>
+        <output id="stretchReadout" aria-live="off" hidden></output>
+        <div class="canvas-empty" id="canvasEmpty" hidden><span class="empty-plus">＋</span><strong>从第一块元件开始</strong><small>在元件库选「直道」，再点画布放下。</small></div>
+        <div class="board-bottom"><div class="scale"><span id="scaleRule"></span><span id="scaleLabel">1 m</span></div><div class="zoom"><button id="zoomOut" title="缩小" aria-label="缩小"><svg class="ic"><use href="#i-minus"/></svg></button><button id="fit" title="显示全部元件 (F)" aria-label="显示全部"><svg class="ic"><use href="#i-fit"/></svg></button><button id="zoomIn" title="放大" aria-label="放大"><svg class="ic"><use href="#i-plus"/></svg></button></div></div>
+      </div>
+      <div class="board-settings">
+        <label><input type="checkbox" id="snap" checked>接口吸附</label>
+        <label title="拖动元件时，接口靠近同一高度会显示水平参考线。按住 Alt 可临时自由摆放。"><input type="checkbox" id="horizontalSnap" checked>水平对齐</label>
+        <label title="拖动元件时，接口靠近同一条竖线就会对齐，可以沿线上下移动。按住 Alt 可临时自由摆放。"><input type="checkbox" id="verticalSnap" checked>竖直对齐</label>
+        <label><input type="checkbox" id="guides" checked>中心线</label>
+        <span class="grid-note">路宽 <b>45 cm</b></span>
+      </div>
+      <div class="stage-foot"><span class="indicator" id="statusDot"></span><p id="boardStatus" role="status"></p></div>
+    </section>
+    <aside class="panel inspector" aria-label="元件设置与赛道检查">
+      <div class="panel-head"><span class="eyebrow">03 / INSPECTOR</span><h2>元件设置</h2></div>
+      <label class="piece-picker" id="pickerWrap"><span>选择已有元件</span><select id="piecePicker" aria-label="选择已有元件"></select></label>
+      <div id="properties"></div>
+      <div class="report"><div class="report-head"><h3>赛道检查</h3><span id="routeStatus"></span></div>
+        <div class="metrics"><div><span>元件</span><b id="pieceCount">0</b></div><div><span>中心线总长</span><b><i id="trackLength">0.0</i><small> m</small></b></div></div>
+        <p id="routeDetail"></p>
+        <div id="curveJointTools" hidden>
+          <select id="curveJointChoice" aria-label="选择要对齐的弯道和直道" hidden></select>
+          <button type="button" id="fitCurveJoint" aria-describedby="curveJointHint">对齐弯道和直道</button>
+          <p id="curveJointHint"></p>
+        </div>
+        <button id="findPort" hidden>定位下一个开口 <span>→</span></button>
+      </div>
+    </aside>
+  </main>
+  <footer class="shortcuts"><span><i></i> GateCar · PVC 视觉赛道</span><span><kbd>右键 / Esc</kbd> 取消选择或放置 <kbd>R</kbd> 旋转 <kbd>Space</kbd> 拖动画布 <kbd>Ctrl Z</kbd> 撤销</span></footer>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+  <dialog id="freePreview" role="dialog" aria-labelledby="freePreviewTitle">
+    <header class="pv-header"><div><span class="pv-mark" aria-hidden="true">G</span><h2 id="freePreviewTitle">赛道库 · 自由预览</h2></div><div><button type="button" id="previewExportPng" disabled>导出赛道 PNG</button><button type="button" id="previewOpenCourse" hidden>在仿真中打开</button><button type="button" id="previewClose" autofocus>返回编辑</button></div></header>
+    <div class="pv-layout">
+      <aside class="pv-controls" aria-label="观察位置">
+        <h3>观察位置</h3>
+        <div class="pv-pair"><label>X / m<input id="previewX" type="number" step="any"></label><label>Y / m<input id="previewY" type="number" step="any"></label></div>
+        <label for="previewHeading">车头朝向 <output id="previewHeadingValue" for="previewHeading">0°</output></label>
+        <input id="previewHeading" type="range" min="-180" max="180" step="1" value="0">
+        <div class="pv-drive" aria-label="移动观察车"><button type="button" id="poseForward" title="前进（W 或 ↑）">↑ 前进</button>
+          <button type="button" id="poseLeft" title="左转（A 或 ←）">↶ 左转</button><button type="button" id="poseBack" title="后退（S 或 ↓）">↓ 后退</button><button type="button" id="poseRight" title="右转（D 或 →）">↷ 右转</button></div>
+        <button type="button" id="previewHome">回到发车位置</button>
+        <p>点击场地放置观察车。按住方向键或 WASD 可连续移动、转向。</p>
+      </aside>
+      <section class="pv-map" aria-label="预览场景"><div class="pv-map-heading"><label class="pv-course-choice" for="previewCourse">预览赛道 <select id="previewCourse"></select></label><div class="pv-tabs" aria-label="场地视角">
+        <button type="button" id="previewOrbit" aria-pressed="true">自由视角</button><button type="button" id="previewTop" aria-pressed="false">全场俯视</button><button type="button" id="previewFollow" aria-pressed="false">跟车</button></div></div>
+        <div id="previewViewport"><canvas id="previewScene" tabindex="0" aria-label="赛道与观察车，点击放车，拖动旋转视角"></canvas><svg id="previewPlan" aria-label="全场俯视，点击放车" tabindex="0" hidden></svg></div>
+        <div class="pv-feedback"><span id="previewStatus" role="status"></span><button type="button" id="previewRetry" hidden>重试</button></div>
+      </section>
+      <aside id="previewTelemetry" aria-label="车载视觉"></aside>
+    </div>
+  </dialog>
+</body>
+</html>

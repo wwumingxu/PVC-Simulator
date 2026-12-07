@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>智能车仿真台</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css?v=25">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script></head>
+<body data-mode="vision">
+<header><div class="brand"><span class="mark">G</span><div><b id="modeTitle">PVC 视觉循迹</b><small><a id="openMapEditor" href="map-editor.html" target="_blank" rel="opener">地图编辑器 ↗</a></small></div></div><div class="top-status"><span class="dot"></span><span id="coreState">连接本地仿真服务</span><span class="divider"></span><span>5 ms 固定步长</span><span id="modelState">载入车模</span></div></header>
+<main>
+<aside class="settings">
+<div class="param-actions"><button type="button" id="apply" class="primary" disabled>应用参数并复位</button><button type="button" class="secondary" data-restore="left" aria-label="恢复左侧参数默认值">恢复默认</button></div>
+<p class="micro">改完数值可直接按 Enter 应用并回到起点。鼠标停在参数上可查看说明。</p>
+<div class="eyebrow">测试设置</div><label>赛道<select id="course"><option data-vision data-photo value="photo_whiteway">照片复建 · 双环连续白道</option><option value="reference_2026">参考图复建 · 连续白道</option><option data-vision data-photo value="photo_weave">赛道2照片 · 四交叉连续白道</option><option value="closed">自由闭环 · 双圆环 / Ω / 十字</option></select></label>
+<button type="button" id="deleteCourse" data-vision class="text-button" disabled title="选择自建的拼装赛道后可删除">删除自建赛道</button>
+<label>控制器<select id="controller"><option value="user_code" disabled>北科大 · 视觉循迹</option><option value="manual">手动转向与车速</option></select></label>
+<section id="manualControls" class="full" aria-labelledby="manualTitle" hidden>
+  <div class="section-label param-heading"><span id="manualTitle">手动试车 · 固定指令</span><button type="button" class="text-button" data-restore="manual" aria-label="手动试车：恢复默认">恢复默认</button></div>
+  <label for="manual_speed">目标车速 / m/s<input id="manual_speed" type="number" min="-2" max="3" step="0.1" required></label>
+  <label class="range-label" for="manual_steer_deg">前轮转角 <output for="manual_steer_deg" data-for="manual_steer_deg"></output><input id="manual_steer_deg" type="range" min="-35" max="35" step="1"></label>
+  <p class="micro">正车速前进，负车速倒车，0 停车。试试 0.8 m/s、0° 直行，再改成 +15° 左转，对比地图轨迹。</p>
+  <p class="micro" id="manualApplyHint" role="status"></p>
+</section>
+<label id="elementModeField" hidden>赛道元素处理<select id="visionElements"><option value="on">自动识别十字、圆环</option><option value="off">关闭 · 仅循迹</option></select></label>
+<label id="brickField" hidden>红砖路障<select id="brickObstacles"><option value="on">开启 · 1 块标准红砖</option><option value="off">关闭 · 无砖对照</option></select></label>
+<div id="brickTools" hidden><div class="pair"><button type="button" id="placeBrick" class="secondary">在图上放砖</button><button type="button" id="defaultBrick" class="secondary">恢复默认砖位</button></div><p class="micro" id="brickHint"></p></div>
+<p id="brickLegacyNote" class="micro" hidden>当前是旧版服务。关闭旧仿真服务，再重新打开，即可使用自选砖位和八字环路线。</p>
+<p id="legacyVisionNote" class="micro" hidden>当前服务仍是旧版。重启本地仿真服务后即可切换元素处理、查看车心距中线。</p>
+<details class="code-import" open><summary>北科大视觉循迹</summary>
+
+
+
+<button type="button" data-vision id="ustbReference" class="secondary full">加载北科大 · 当前赛道</button>
+
+<p id="controllerImportStatus" class="micro">正在加载北科大控制器…</p>
+
+</details>
+
+
+
+<div class="pair"><button id="speedNormal" class="secondary">常速 1×</button><button id="speedFast" class="secondary">快速 1.6×</button></div>
+<label>测试工况<select id="scenario"><option value="nominal">标准视觉循迹</option><option value="offset">偏移与偏航</option><option value="camera">相机帧中断</option><option value="kill">紧急停止</option></select></label>
+<div class="section-label param-heading">车辆与初始位置<button type="button" class="text-button" data-restore="vehicle" aria-label="车辆与初始位置：恢复默认">恢复默认</button></div>
+<label id="cruiseField" hidden>巡航设定 / m/s<input id="cruiseSpeed" type="number" step="0.001" required></label>
+<label class="range-label">车速倍率 <output data-for="speed_scale"></output><input id="speed_scale" type="range" min="0.2" max="3.5" step="0.1"></label>
+<label class="range-label">横向偏移 / m <output data-for="start_y"></output><input id="start_y" type="range" min="-0.25" max="0.25" step="0.01"></label>
+<label class="range-label">起始偏航 / ° <output data-for="start_yaw_deg"></output><input id="start_yaw_deg" type="range" min="-20" max="20" step="1"></label>
+<div class="section-label param-heading">轮胎与地面<button type="button" class="text-button" data-restore="ground" aria-label="轮胎与地面：恢复默认">恢复默认</button></div>
+<div class="pair"><label>整车质量 / kg<input id="vehicle_mass_kg" type="number" min="0.05" max="25" step="0.001"></label><label>地面摩擦系数 μ<input id="ground_mu" type="number" min="0" max="2" step="0.01"></label></div>
+<label>滚动阻力系数 Crr<input id="rolling_crr" type="number" min="0" max="0.2" step="0.001"></label>
+<p class="micro">质量含电池。μ 决定加速、制动和转弯共用的抓地上限；Crr 决定松开驱动后滑行时的滚动阻力。</p>
+
+
+
+
+
+
+<details><summary>车辆与采样参数</summary>
+<button type="button" class="text-button" data-restore="geometry" aria-label="几何与标定参数：恢复默认">恢复本组参数默认值</button>
+
+
+<div class="pair"><label>舵机单位 / °<input id="servo_units_per_degree" type="number" min="0.5" max="20" step="0.5"></label></div>
+
+
+<div class="pair"><label>编码器 counts/m<input id="counts_per_m" type="number" min="1000" max="100000" step="1000"></label><label>相机延迟 / ms<input id="camera_delay_ms" type="number" min="0" max="500" step="10"></label></div>
+
+
+</details>
+
+</aside>
+<section class="workspace">
+<label class="inline">地图配色<select id="mapStyle"><option value="bluewhite">指定蓝色 #374373 / 白道</option><option value="bw">黑白线图</option></select></label><div class="scene-head"><div><span class="eyebrow">控制回放</span><h1 id="courseTitle">闭环完整赛道</h1></div><div class="view-buttons"><button data-view="orbit" class="active">自由视角</button><button data-view="top">全场俯视</button><button data-view="follow">跟车</button></div></div>
+<div id="viewport"><canvas id="scene"></canvas><div class="scene-legend"><span><i class="white-road"></i><span id="mapLegend">蓝底白道</span></span><span><i class="amber"></i>行驶轨迹</span></div><div class="scene-badge"><strong id="runStatus">准备测试</strong></div><div id="webglError" hidden></div><div class="scene-bottom">当前车模外形来自 V11 最新删减装配</div></div>
+<div class="toolbar"><div class="run-actions"><button id="start" class="primary">开始仿真</button><button id="backStep" class="secondary" disabled>回退 50 ms</button><button id="step" class="secondary">单步 50 ms</button><button id="reset" class="secondary">车辆复位</button><button id="kill" class="danger">急停</button></div><div><label class="inline">播放<select id="timeScale"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label><button type="button" class="download" id="exportTrackPng" data-project-export="track-png" title="保存整张赛道的蓝底白道俯视图" disabled>导出赛道 PNG</button><button class="download" data-project-export="csv">导出 CSV</button></div></div>
+<div id="exportDestination" role="status" style="overflow-wrap:anywhere;font-size:11px"></div>
+<section class="replay-panel" id="replayPanel" aria-labelledby="replayTitle">
+  <div class="replay-head"><h2 id="replayTitle">发车回放</h2><span id="replayBadge">实时</span><output id="replayClock" for="replaySeek">0.000 / 0.000 s</output></div>
+  <input id="replaySeek" type="range" min="0" max="0" value="0" step="0.005" aria-label="回放进度（秒）" disabled>
+  <div class="replay-actions"><button type="button" id="replayPlay" class="secondary" disabled>播放回放</button><button type="button" id="replayLive" class="secondary" hidden>返回现场</button><label class="replay-choice"><span>发车记录</span><select id="replayList" aria-label="选择发车回放"><option value="">本次发车</option></select></label><button type="button" id="replayFavorite" class="secondary" aria-label="收藏回放" aria-pressed="false" disabled>☆ 收藏</button><button type="button" id="replayRemove" class="text-button" hidden>删除此回放</button></div>
+  <div class="replay-library"><button type="button" id="replayPrune" class="text-button" aria-describedby="replayArchiveRule" disabled>一键清理</button><span id="replayArchiveStatus" role="status">正在读取存档…</span></div>
+  <p id="replayArchiveRule" class="micro">一键清理只会移除未收藏的旧回放。</p>
+  <p id="replayHint" role="status">发车后可拖动进度条。整圈结束后自动保存到此浏览器。</p>
+</section>
+<div class="course-strip"><span>地图标注 <b id="courseElement">直道</b></span><span>圈进度 <b id="lapProgress">0%</b></span><span id="controlCoverage">北科大视觉循迹</span></div>
+<div class="metrics"><div><span>时间</span><b id="time">0.000 <small>s</small></b></div><div><span>实际车速</span><b id="speed">0.00 <small>m/s</small></b></div><div><span>转向角</span><b id="steer">0.0 <small>°</small></b></div><div><span id="offsetLabel">横向位置</span><b id="offset">0.000 <small>m</small></b></div><div><span>故障锁存</span><b id="fault">无</b></div></div>
+<section data-vision id="trainingPanel" class="training-panel" aria-labelledby="trainingTitle">
+  <div class="training-heading"><h2 id="trainingTitle">地图 2 · 2.4 m/s 自学习</h2><button type="button" id="exportRuns" class="text-button" disabled>导出全部发车记录（JSON）</button></div>
+  <p id="manualTrainingHint" hidden>点地图下的「开始手动试车」，本次发车也会记录。要按推荐发车或自动试跑，请先在左侧加载北科大视觉控制器。</p>
+  <div id="autoTrainingTools">
+  <p id="trainingDefaultHint">「按推荐发车」和「自动试跑」使用北科大控制器：巡航 2.40 m/s、车重 900 g、μ = 0.50、相机高 24.6 cm。要测试当前选中的控制器，请在地图下点「开始代码测试」；普通发车也会记录。</p>
+
+  <div class="training-actions"><button type="button" id="trainBest" class="primary" disabled>按推荐发车</button><button type="button" id="trainBatch" class="secondary" disabled>自动试跑 3 次</button><button type="button" id="trainStop" class="danger" hidden>停止试跑</button></div>
+  <p id="trainProgress" role="status">正在打开发车记录…</p><p id="trainBestResult"></p></div><p id="runStorageWarning" role="alert" hidden></p>
+  <details id="runHistory"><summary>近期发车记录 <span id="runHistoryCount">0</span></summary>
+    <p>普通发车也会自动记录；暂停、继续属于同一次。记录保存在当前浏览器的这个仿真地址下。下表最多显示最近 8 次，导出含全部轨迹和参数。</p>
+    <div class="run-table-wrap"><table><thead><tr><th scope="col">发车 / 赛道</th><th scope="col">结果</th><th scope="col">地图 2 检查线</th><th scope="col">用时</th><th scope="col">均速 / 峰值 (m/s)</th><th scope="col">俯角 / 视场</th><th scope="col">过程</th></tr></thead><tbody id="runHistoryRows"></tbody></table></div>
+  </details>
+</section>
+<div class="plots"><div><h2>转向与车速 <span>° / m·s⁻¹</span></h2><canvas id="motion" width="420" height="155"></canvas></div></div>
+</section>
+<aside class="telemetry"><div class="eyebrow">输入与状态</div><h2>车载相机 <span id="cameraSize">80 × 60</span></h2>
+
+
+<div class="camera-monitor"><canvas id="cameraMask" width="80" height="60" aria-label="车载相机采样像素及该帧视觉控制器观测"></canvas><div data-vision class="camera-element">视觉识别 <strong id="visionElement">等待图像</strong></div></div>
+<div data-vision id="visionLegend" class="vision-legend" hidden><span>左边线</span><span>右边线</span><span>控制中线</span><span id="lookaheadGuide" hidden>前瞻范围</span><span id="lookaheadTarget" hidden>转向目标点</span></div>
+<div data-vision class="kv"><span>元素状态机</span><b id="visionState">等待相机帧</b></div>
+
+
+<div class="kv"><span>当前驱动目标</span><b id="driveTarget">0.00 m/s</b></div>
+<div class="kv" id="twinJudge" hidden><span>八字环判定</span><b id="twinJudgeText"></b></div>
+<fieldset id="cameraSettings" disabled><legend>相机安装与视野</legend>
+<button id="restoreCamera" type="button" class="secondary" data-restore="camera">恢复相机默认参数</button>
+<label class="range-label lens-range" for="camera_hfov_deg">镜头水平视野范围 <output for="camera_hfov_deg" data-for="camera_hfov_deg"></output><input id="camera_hfov_deg" type="range" min="40" max="150" step="1" aria-describedby="cameraFovCoverage"></label>
+<p id="cameraFovCoverage"></p>
+<p class="micro" id="cameraFovLegacy" hidden>当前服务只支持 40°～110°；重新运行「一键打开仿真」可试用更广的镜头。</p>
+<label class="range-label">离地高度 / m <output data-for="camera_h"></output><input id="camera_h" type="range" min="0.1" max="0.5" step="0.001"></label>
+
+<label class="range-label">向下俯角 / ° <output data-for="camera_pitch_deg"></output><input id="camera_pitch_deg" type="range" min="10" max="65" step="1"></label>
+<p class="micro">松开滑块即生效，保留车辆位置。</p>
+<p id="cameraFeedback" role="status"></p>
+</fieldset>
+<div class="kv"><span>地面合力 / 抓地上限</span><b id="gripForce">—</b></div>
+<div class="kv"><span>轮胎抓地状态</span><b id="gripState">—</b></div>
+<div class="kv"><span>最高车速</span><b id="maxSpeed">—</b></div><div class="kv"><span>白道有效</span><b id="lineValid">—</b></div><div class="kv"><span>左右轮目标</span><b id="targets">—</b></div><div class="kv"><span>负压指令</span><b id="fanCmd">—</b></div>
+<h2 class="events-title">状态切换</h2><ol id="events"><li>应用参数后可开始测试</li></ol>
+<details class="model-note"><summary>仿真覆盖范围</summary><p>北科大适配器接收传感器数据并输出控制量。运动采用平面自行车模型，轮胎纵向与横向力共用 μmg 抓地上限，另计滚动阻力和舵机响应。</p><p>模型未包含动态载荷转移、轮胎侧滑、气动负压、MCU外设或整段坡道动力学。显示的“通过”仅针对当前仿真假设。</p></details>
+</aside></main><div id="parameterTooltip" role="tooltip" hidden></div><div id="toast" role="status"></div><script src="run-journal.js?v=4"></script><script type="module" src="app.js?v=40"></script></body></html>

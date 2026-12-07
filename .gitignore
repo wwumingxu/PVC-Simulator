@@ -1,0 +1,31 @@
+# Local sessions, authored tracks, recordings and export files
+/GateCar数据/
+/logs/
+**/build/
+**/experiments/
+*.csv
+*.log
+*.gatecar.json
+*.track.json
+
+# Local dependencies, downloaded controller sources and compiler output
+**/.venv/
+**/__pycache__/
+*.py[cod]
+*.zip
+*.dll
+*.so
+*.dylib
+*.o
+*.obj
+*.exe
+.pytest_cache/
+node_modules/
+
+# Personal editor settings and credentials
+.env
+.env.*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

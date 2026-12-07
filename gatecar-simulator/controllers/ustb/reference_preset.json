@@ -1,0 +1,10 @@
+{
+  "mode": "vision",
+  "course": "reference_2026",
+  "camera_h": 0.30,
+  "camera_hfov_deg": 75,
+  "camera_pitch_deg": 45,
+  "speed_scale": 2.823529411764706,
+  "road_width": 0.45,
+  "laps": 1
+}
