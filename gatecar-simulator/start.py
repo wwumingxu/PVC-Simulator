@@ -2,6 +2,7 @@
 from pathlib import Path
 import importlib.util,os,subprocess,sys
 from workspace_paths import EarlierGateCar, configure_process_storage, has_workspace_storage, report_earlier_service
+from windows_admin import is_windows_admin, request_admin
 ROOT=Path(__file__).resolve().parent
 def preferred_port(args):
     """Keep the browser origin so earlier, browser-only recordings can be recovered."""
@@ -28,10 +29,18 @@ def running_url(port):
             info=json.load(resp)
         if not isinstance(info,dict) or not isinstance(info.get('defaults'),dict) or 'core' not in info:return
         if info.get('release')!='pvc-ustb-v1':return
+        if is_windows_admin() != info.get('windows_admin',False):return
         if protocol>=11 and has_workspace_storage(opener,url,1):return url
     except (OSError,ValueError):pass
 
 def main():
+    if os.name=='nt' and sys.argv[1:2] in (['--windows-launcher'],['--windows-admin-child']):
+        entry=sys.argv.pop(1)
+        if not is_windows_admin():
+            if entry=='--windows-admin-child':
+                print('当前进程未获得管理员权限，启动已取消。',file=sys.stderr)
+                return 1
+            return request_admin(__file__,sys.argv[1:])
     configure_process_storage()
     for stream in [sys.stdout,sys.stderr]:
         if hasattr(stream,'reconfigure'):stream.reconfigure(encoding='utf-8')

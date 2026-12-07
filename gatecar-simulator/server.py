@@ -8,6 +8,7 @@ from rule_course import RULE_COURSES
 from editor_course import EditorMaps
 from editor_preview import PreviewExpired, PreviewSessions
 from ustb_controller import open_ustb_controller
+from windows_admin import is_windows_admin
 from workspace_paths import data_root, configure_process_storage
 from workspace_documents import documents, brick, structured_export, export_file
 
@@ -106,7 +107,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if path=='/api/state':return self.json(sim.snapshot())
                 if path=='/api/info':
                     defaults={**DEFAULTS,**USTB_SETTINGS,'controller':'user_code'}
-                    return self.json(dict(release=RELEASE_ID,defaults=defaults,core=sim.core.manifest,dt_ms=5,
+                    return self.json(dict(release=RELEASE_ID,windows_admin=is_windows_admin(),defaults=defaults,core=sim.core.manifest,dt_ms=5,
                         live_camera=True,paused_camera_preview=True,camera_hfov_range_deg=CAMERA_HFOV_RANGE_DEG,
                         ustb_reference=True,ustb_lens=USTB_LENS,replay_frames=True,
                         brick_placement=True,photo_courses=list(PHOTO_COURSES),workspace_storage=1,
