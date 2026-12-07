@@ -98,7 +98,8 @@ def _worker(conn,kind,path):
                         if k in ['api_version','struct_size','camera_gray']:continue
                         setattr(i,k,payload[k])
                     if payload['camera_gray'] is not None:
-                        last_camera=payload['camera_gray']
+                        # An already running server may still send a list to a newly spawned worker.
+                        last_camera=bytes(payload['camera_gray'])
                     if not isinstance(last_camera,bytes) or len(last_camera)!=CInput.camera_gray.size:
                         raise ValueError('C 控制器需要完整的 80×60 灰度图像')
                     ctypes.memmove(ctypes.addressof(i)+CInput.camera_gray.offset,last_camera,len(last_camera))
