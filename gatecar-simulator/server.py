@@ -7,7 +7,7 @@ from photo_course import PHOTO_COURSES
 from rule_course import RULE_COURSES
 from editor_course import EditorMaps
 from editor_preview import PreviewExpired, PreviewSessions
-from ustb_package import ustb_archive
+from ustb_controller import open_ustb_controller
 from workspace_paths import data_root, configure_process_storage
 from workspace_documents import documents, brick, structured_export, export_file
 
@@ -194,14 +194,14 @@ class Handler(SimpleHTTPRequestHandler):
                         raise ValueError('此版本只提供北科大视觉循迹和手动试车')
                     settings={**USTB_SETTINGS,**data,'mode':'vision','controller':data.get('controller','user_code')}
                     if settings['controller']=='user_code' and sim.user_controller is None:
-                        return self.json(sim.import_controller('ustb-reference.zip',ustb_archive(),settings,preset='ustb-reference'))
+                        return self.json(sim.load_ustb(settings))
                     return self.json(sim.reset(settings))
                 if self.path=='/api/presets/ustb-reference':
                     settings=USTB_SETTINGS.copy()
                     if 'course' in data:settings['course']=data['course']
                     if settings['course']=='photo_weave':
                         settings.update({k:data[k] for k in ('brick_obstacles','brick_pick') if k in data})
-                    return self.json(sim.import_controller('ustb-reference.zip',ustb_archive(),settings,preset='ustb-reference'))
+                    return self.json(sim.load_ustb(settings))
                 if self.path=='/api/camera':return self.json(sim.adjust_camera(data))
                 if self.path=='/api/step':
                     cursor=int(data['trace_from']) if 'trace_from' in data else None
@@ -227,7 +227,7 @@ class SimulatorServer(ThreadingHTTPServer):
         self.sessions={};self.lock=threading.RLock();self.default_sim=None
         self.workspace_root=Path(workspace_root).resolve() if workspace_root is not None else data_root()
         self.editor_maps=editor_maps if editor_maps is not None else (EditorMaps(self.workspace_root/'editor-maps') if workspace_root is not None else EditorMaps())
-        self.previews=PreviewSessions(ustb_archive,USTB_SETTINGS,self.editor_maps)
+        self.previews=PreviewSessions(open_ustb_controller,USTB_SETTINGS,self.editor_maps)
         self.editor_home=editor_home
         # HTTPServer closes the socket inside __init__ if the port is already
         # occupied. Preserve that OSError so main() can try the next port.

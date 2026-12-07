@@ -6,7 +6,8 @@
 | --- | --- |
 | GateCar 仿真基础 | Copyright (c) 2026 GateCar Simulator contributors。已保留 MIT 许可及原版权声明。[上游许可证](https://github.com/qq735/gatecar-simulator/blob/529b5838c090be5f1e2f42dffe08c4943353f14d/LICENSE) |
 | PVC 视觉仿真扩展、赛道编辑器及本仓库原创适配代码 | Copyright (c) 2026 wwumingxu and PVC-Simulator contributors，MIT。[本仓库许可证](LICENSE) |
-| 北科大循线方法 | 来源为 BiliLBD 公开的北京科技大学第 21 届「雁过留痕」项目。适配器在使用者本机读取固定提交的相关代码，生成视觉循线控制器。上游代码的权利归相应作者。本仓库的 MIT 授权仅覆盖本仓库有权授权的部分。引用或再分发上游材料时，应核对相应文件的授权。[所用上游版本](https://github.com/BiliLBD/USTB_Swan/tree/a7719e643c5a7d207ba0f3e41ccc433411461d2a) |
+| 北科大循线方法 | 来源为北京科技大学第 21 届「雁过留痕」团队，项目由 BiliLBD 公开。Windows 完整版经作者授权随附已编译的视觉循线控制器。该组件保留原作者权利，本仓库的 MIT 授权适用于本仓库原创部分。[BiliLBD/USTB_Swan](https://github.com/BiliLBD/USTB_Swan) · [所用上游版本](https://github.com/BiliLBD/USTB_Swan/tree/a7719e643c5a7d207ba0f3e41ccc433411461d2a) |
+| Windows 便携运行环境 | 包含 CPython、NumPy、SciPy 和 Shapely。随附的原始许可、版权说明和第三方组件清单位于发行包的 `runtime/python/LICENSE.txt`、`runtime/python/COMPONENTS.txt` 和各包的 `.dist-info/licenses/` 目录。 |
 | Three.js 和附属模块 | 包括 OrbitControls、GLTFLoader、BufferGeometryUtils。保留 three.js authors 的 MIT 声明。[Three.js 许可证](gatecar-simulator/web/vendor/LICENSE_three.txt) |
 | V11 车模 | 来自 GateCar 上游随项目发布的 61 实例装配快照，用于外观与布局展示。几何外观为布局参考，车辆动力学参数另行计算。[上游模型说明](https://github.com/qq735/gatecar-simulator/blob/529b5838c090be5f1e2f42dffe08c4943353f14d/NOTICE.md) |
 

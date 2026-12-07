@@ -4,12 +4,19 @@
 
 在浏览器里拼一条蓝底白道，把观察车放到弯道或环岛入口，看看摄像头能看见哪条边。赛道闭合后就能发车，再拖动回放进度条，检查小车从哪里开始偏离中线。
 
-## 开始使用
+## Windows 双击运行
 
-1. 下载并解压整个仓库，或运行 `git clone https://github.com/wwumingxu/PVC-Simulator.git`。两个子目录 `gatecar-simulator` 和 `gatecar-map-editor` 要保持相邻。
-2. 准备 **64 位 Python 3.10 或更新版本**和可从命令行找到的 **GCC 或 Clang**。Windows 可使用 MSYS2 的 MinGW-w64 GCC，安装后在终端运行 `gcc --version` 确认。可用环境变量 `CC` 指定编译器的完整路径。
-3. Windows 双击根目录的 **启动视觉仿真.cmd**。其他平台可在仓库根目录运行 `python3 gatecar-simulator/start.py`。启动器会在缺少 NumPy、SciPy、Shapely 时创建项目内的虚拟环境并安装依赖，随后打开首页。选 **纯视觉循迹** 开始试车，选 **地图编辑器** 进入拼装台。实际地址见终端输出。
-4. 默认在首次试跑时联网准备控制器，之后可离线使用。[离线准备方法](gatecar-simulator/controllers/ustb/README.md#离线准备)
+1. 在 [Releases](https://github.com/wwumingxu/PVC-Simulator/releases/latest) 下载文件名带 **Windows-x64** 的 ZIP，将整个文件夹解压到可写目录，如 D 盘。
+2. 双击 **启动视觉仿真.cmd**。浏览器会打开本机首页，选「纯视觉循迹」试车，或选「地图编辑器」拼赛道。
+
+Windows 10/11 x64 完整包自带 Python、仿真依赖和编译好的循线控制器，首次试跑也支持离线。运行时请保持启动窗口打开。
+
+<details>
+<summary>从源代码运行（开发者及其他平台）</summary>
+
+克隆仓库或解压源码，保持 `gatecar-simulator` 与 `gatecar-map-editor` 两个目录相邻。准备 64 位 Python 3.10 或更新版本和 GCC 或 Clang，然后运行 `python gatecar-simulator/start.py`（Linux 或 macOS 使用 `python3`）。源码模式默认在缺少依赖时联网安装，首次试跑时准备控制器。[控制器准备方法](gatecar-simulator/controllers/ustb/README.md)
+
+</details>
 
 ## 用摄像头看一次入弯
 

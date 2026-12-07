@@ -1,6 +1,6 @@
 """Create an isolated dependency environment when needed, then start the local service."""
 from pathlib import Path
-import importlib.util,os,subprocess,sys,venv
+import importlib.util,os,subprocess,sys
 from workspace_paths import EarlierGateCar, configure_process_storage, has_workspace_storage, report_earlier_service
 ROOT=Path(__file__).resolve().parent
 def preferred_port(args):
@@ -36,17 +36,23 @@ def main():
     for stream in [sys.stdout,sys.stderr]:
         if hasattr(stream,'reconfigure'):stream.reconfigure(encoding='utf-8')
     if sys.version_info<(3,10):raise SystemExit('Please install Python 3.10 or newer (64-bit).')
-    env_python=ROOT/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
-    in_env=Path(sys.prefix).resolve()==(ROOT/'.venv').resolve()
-    if env_python.is_file() and not in_env:return subprocess.call([str(env_python),str(ROOT/'start.py'),*sys.argv[1:]])
-    missing=[x for x in ['numpy','scipy','shapely'] if importlib.util.find_spec(x) is None]
-    if missing:
-        if not in_env:
-            print('Creating .venv for simulator dependencies...',flush=True)
-            venv.EnvBuilder(with_pip=True).create(ROOT/'.venv')
-            subprocess.check_call([str(env_python),'-m','pip','install','-r',str(ROOT/'requirements.txt')])
-            return subprocess.call([str(env_python),str(ROOT/'start.py'),*sys.argv[1:]])
-        subprocess.check_call([sys.executable,'-m','pip','install','-r',str(ROOT/'requirements.txt')])
+    portable_python=ROOT.parent/'runtime'/'python'/'python.exe'
+    portable=os.environ.get('PVC_SIMULATOR_OFFLINE')=='1' or Path(sys.executable).resolve()==portable_python.resolve()
+    if portable:
+        os.environ['PVC_SIMULATOR_OFFLINE']='1'
+    else:
+        env_python=ROOT/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
+        in_env=Path(sys.prefix).resolve()==(ROOT/'.venv').resolve()
+        if env_python.is_file() and not in_env:return subprocess.call([str(env_python),str(ROOT/'start.py'),*sys.argv[1:]])
+        missing=[x for x in ['numpy','scipy','shapely'] if importlib.util.find_spec(x) is None]
+        if missing:
+            if not in_env:
+                import venv
+                print('Creating .venv for simulator dependencies...',flush=True)
+                venv.EnvBuilder(with_pip=True).create(ROOT/'.venv')
+                subprocess.check_call([str(env_python),'-m','pip','install','-r',str(ROOT/'requirements.txt')])
+                return subprocess.call([str(env_python),str(ROOT/'start.py'),*sys.argv[1:]])
+            subprocess.check_call([sys.executable,'-m','pip','install','-r',str(ROOT/'requirements.txt')])
     # Both the BAT shortcut and a direct Python launch preserve this origin.
     # Request an explicit free --port to start another simulator instance.
     if '--reuse' in sys.argv:sys.argv.remove('--reuse')
@@ -70,5 +76,8 @@ if __name__=='__main__':
         report_earlier_service(exc);sys.exit(1)
     except Exception as exc:
         print('Startup failed:',exc,file=sys.stderr)
-        print('Manual setup: python -m pip install -r requirements.txt',file=sys.stderr)
+        if os.environ.get('PVC_SIMULATOR_OFFLINE')=='1':
+            print('请完整解压 Windows x64 便携包后重新启动。',file=sys.stderr)
+        else:
+            print('Manual setup: python -m pip install -r requirements.txt',file=sys.stderr)
         sys.exit(1)

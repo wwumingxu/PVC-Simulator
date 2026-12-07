@@ -435,8 +435,15 @@ class Simulation(TrackCamera):
 
     def import_controller(self,filename,content,settings=None,*,preset=None):
         from user_controller import prepare_project
+        return self._activate_controller(lambda: prepare_project(filename,content),settings,preset)
+
+    def load_ustb(self,settings):
+        from ustb_controller import open_ustb_controller
+        return self._activate_controller(open_ustb_controller,settings,'ustb-reference')
+
+    def _activate_controller(self,factory,settings,preset):
         settings=validate(dict(self.cfg if settings is None else settings,controller='user_code'))
-        candidate=prepare_project(filename,content)
+        candidate=factory()
         if preset:candidate.manifest['preset']=preset
         try:candidate.reset(settings)
         except Exception:candidate.close();raise

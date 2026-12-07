@@ -18,7 +18,6 @@ from ramp_profile import RoundedRamp
 from rule_course import RULE_COURSES, RuleCourse
 from simulation import CAMERA_LENS_KEYS, DEFAULTS, TrackCamera, controller_input, validate
 from terrain_camera import Terrain
-from user_controller import prepare_project
 
 
 class PreviewExpired(ValueError):
@@ -156,8 +155,8 @@ class DraftCamera(TrackCamera):
 
 class PreviewSessions:
     """Drafts are in memory; a single resettable, USTB worker serves only previews."""
-    def __init__(self, archive, defaults, maps):
-        self.archive,self.defaults=archive,defaults
+    def __init__(self, controller_factory, defaults, maps):
+        self.controller_factory,self.defaults=controller_factory,defaults
         self.maps=maps
         self.views=OrderedDict()
         self.lock=threading.Lock()
@@ -170,7 +169,7 @@ class PreviewSessions:
             build.mkdir(exist_ok=True)
             self.build=tempfile.TemporaryDirectory(dir=build,prefix='editor-preview-ustb-')
             try:
-                self.worker=prepare_project('ustb-reference.zip',self.archive(),directory=self.build.name)
+                self.worker=self.controller_factory(directory=self.build.name)
                 self.worker.manifest['preset']='ustb-reference'
             except Exception:
                 self._close_worker()
