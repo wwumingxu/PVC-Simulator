@@ -829,7 +829,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   };
   $('freePreviewButton').onclick=async()=>{
     if(!/^https?:$/.test(location.protocol)){
-      notify('自由预览需要本地仿真服务。请双击「一键打开地图编辑器.bat」打开。',true);return;
+      notify('自由预览需要本地仿真服务。请双击「启动视觉仿真.cmd」，再从首页进入「地图编辑器」。',true);return;
     }
     const button=$('freePreviewButton');button.disabled=true;
     try{
@@ -839,12 +839,12 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     finally{button.disabled=false;if($('freePreview').open)$('previewClose').focus({preventScroll:true});}
   };
   async function serviceBase(){
-    if(!/^https?:$/.test(location.protocol))throw Error('当前是离线编辑。请先另存工程，再双击「一键打开地图编辑器.bat」导入试跑。');
+    if(!/^https?:$/.test(location.protocol))throw Error('当前是离线编辑。请先另存工程，再双击「启动视觉仿真.cmd」，从首页进入「地图编辑器」打开工程试跑。');
     if(location.pathname.startsWith('/editor/'))return location.origin;
     const local=/^(127\.0\.0\.1|localhost)$/.test(location.hostname), bases=[location.origin];
     if(local&&location.port==='8871')for(const port of [8881,8882,8883])bases.push(`http://127.0.0.1:${port}`);
     for(const base of bases)try{const r=await fetch(base+'/api/editor/status',{cache:'no-store',signal:AbortSignal.timeout(850)});if(r.ok&&(await r.json()).available)return base;}catch{}
-    throw Error('未发现可试跑的本地服务。请双击「一键打开地图编辑器.bat」。');
+    throw Error('未发现可试跑的本地服务。请双击「启动视觉仿真.cmd」，再从首页进入「地图编辑器」。');
   }
   $('tryTrack').onclick=async()=>{
     if(trialBusy||!analysis.closed)return;trialBusy=true;$('tryTrack').disabled=true;

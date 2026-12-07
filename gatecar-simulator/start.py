@@ -56,7 +56,7 @@ def main():
         if url:
             if '--no-browser' not in sys.argv:
                 import webbrowser
-                webbrowser.open(url+('/editor/' if '--editor-home' in sys.argv else '/'))
+                webbrowser.open(url+('/editor/' if '--editor-home' in sys.argv else '/index.html'))
             print('SIMULATOR_READY',url,flush=True)
             return 0
         if not any(arg=='--port' or arg.startswith('--port=') for arg in sys.argv[1:]):

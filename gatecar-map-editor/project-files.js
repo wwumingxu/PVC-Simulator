@@ -4,7 +4,7 @@
   const online=/^https?:$/.test(location.protocol)&&['localhost','127.0.0.1','[::1]'].includes(location.hostname);
   const legacyKey='gatecar.workshop.v1';
   async function request(part, payload, keepalive=false){
-    if(!online)throw Error('请双击「一键打开地图编辑器.bat」使用项目目录。');
+    if(!online)throw Error('要使用项目目录，请双击「启动视觉仿真.cmd」，再从首页进入「地图编辑器」。');
     const body=JSON.stringify(payload);
     const r=await fetch('/api/workspace/'+part,{method:'POST',headers:{'Content-Type':'application/json'},body,
       keepalive:keepalive&&new Blob([body]).size<55_000,cache:'no-store',signal:AbortSignal.timeout(8000)});

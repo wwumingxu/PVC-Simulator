@@ -1,4 +1,24 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>PVC 视觉仿真</title></head>
-<body><a href="simulator.html?mode=vision&amp;preset=ustb-reference&amp;view=top">打开视觉仿真</a> · <a href="/editor/">赛道编辑器</a>
-<script>const url=new URL('simulator.html',location.href);url.search=location.search;url.searchParams.set('mode','vision');url.searchParams.set('preset','ustb-reference');location.replace(url.href);</script></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>选择入口 · 智能车 PVC 仿真</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="mode-home">
+  <main class="mode-picker">
+    <h1>智能车 PVC 仿真</h1>
+    <a href="simulator.html?mode=vision&amp;preset=ustb-reference&amp;view=top">
+      <b>纯视觉循迹</b><span>使用北科大控制器在连续白道上试跑。</span>
+    </a>
+    <a href="https://github.com/qq735/gatecar-simulator" target="_blank" rel="noopener noreferrer">
+      <b>电磁门原项目 ↗</b><span>在 GitHub 查看原作者 qq735 的电磁门仿真器。</span>
+    </a>
+    <a href="/editor/">
+      <b>地图编辑器</b><span>拼接赛道、预览车载画面，或把闭环地图送入仿真。</span>
+    </a>
+  </main>
+</body>
+</html>

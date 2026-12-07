@@ -81,8 +81,6 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             path=urllib.parse.urlsplit(self.path).path
             if not self.local_editor():return self.json(dict(error='仅接受本机地址'),403)
-            if path=='/' and not self.server.editor_home:
-                self.send_response(302);self.send_header('Location','/simulator.html?mode=vision&preset=ustb-reference&view=top');self.send_header('Content-Length','0');self.end_headers();return
             if path=='/api/workspace/status':
                 if not self.local_editor():return self.json(dict(error='项目存储仅供本机使用'),403)
                 return self.json(dict(version=1,root=str(self.server.workspace_root),exports=str(self.server.workspace_root/'exports')))
