@@ -5,11 +5,11 @@ import {buildPvcTrack,TRACK_BLUE} from './pvc-scene.js';
 import {courseLabel} from './course-labels.js';
 import {createTrail,createRecordedTrail,rampHeightSampler} from './live-view.js?v=13';
 import {createVisionPanel,namedAngle,showLensCoverage as displayLensCoverage} from './vision-panel.js?v=1';
-import {createMotionPlayback} from './motion-playback.js?v=3';
+import {createMotionPlayback} from './motion-playback.js?v=4';
 import {createVehicleDetail} from './vehicle-detail.js?v=1';
 import {installParameterHelp,describeSpeedScale,describeParameter} from './parameter-help.js?v=7';
 import {installTrainingPanel} from './training-panel.js?v=7';
-import {installReplayPanel} from './replay-panel.js?v=5';
+import {installReplayPanel} from './replay-panel.js?v=6';
 
 const $=id=>document.getElementById(id);
 installParameterHelp();
@@ -155,13 +155,18 @@ function changeSession(action){
 }
 function pauseMotion(){
  const now=performance.now();running=false;motion.pause(now);
+ replay?.liveTiming?.pause(now);
  showPausedPose(motion.read(now),now);
+}
+function playMotion(){
+ motion.play(playbackRate(),performance.now(),state?.controller==='user_code');
+ pump();
 }
 function play(){
  if(changesPending)return;
  if(replay?.reviewing)return;
  running=true;$('start').textContent='暂停仿真';
- if(!document.hidden){motion.play(playbackRate(),performance.now());pump();}
+ if(!document.hidden)playMotion();
 }
 function runBatchLap(){
  return new Promise((resolve,reject)=>{batchRun={resolve,reject};play();});
@@ -457,11 +462,11 @@ for(const id of ['speedNormal','speedFast'])$(id).addEventListener('click',()=>{
  const scale=speedShortcuts().find(([key])=>key===id)[1];config=collect();config.speed_scale=scale;showFields();reset(config);
 });
 $('timeScale').addEventListener('change',()=>{
- if(!document.hidden&&running){motion.play(playbackRate(),performance.now());pump();}
+ if(!document.hidden&&running)playMotion();
 });
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden)motion.pause(performance.now());
- else if(running){motion.play(playbackRate(),performance.now());pump();}
+ if(document.hidden){const now=performance.now();motion.pause(now);replay?.liveTiming?.pause(now);}
+ else if(running)playMotion();
 });
 $('mapStyle').addEventListener('change',()=>{buildTrack();$('mapLegend').textContent=$('mapStyle').value==='bluewhite'?'蓝底白道':'黑白线图';});
 $('apply').addEventListener('click',()=>{if(!cruiseBase||$('cruiseSpeed').reportValidity())reset();});$('reset').addEventListener('click',()=>reset());
@@ -653,7 +658,9 @@ function pump(){
  if(motion.buffered+1e-7>=motion.targetLead)return;
  // A fast local link yields frequent camera frames. If requests take longer,
  // ask for a longer slice so the renderer can keep following the trajectory.
- const span=Math.max(.060,Math.min(.120,requestCostMs*.0015+.014))*rate;
+ const normalSpan=Math.max(.060,Math.min(.120,requestCostMs*.0015+.014))*rate;
+ const missing=motion.targetLead-motion.buffered;
+ const span=state.controller==='user_code'?Math.max(normalSpan,Math.min(.18*rate,missing)):normalSpan;
  const ticks=4*Math.min(50,Math.max(1,Math.ceil(span/.020)));
  void advance(ticks,true);
 }
@@ -672,8 +679,10 @@ async function advance(ticks,animated=false){
    beginRecording();
    const sent=performance.now();
    const capture=info.replay_frames&&replay?.liveId;
+   const timing=animated&&running&&!document.hidden&&!qaMode?replay?.liveTiming:null;
    const r=await api('/api/step',{ticks,trace_from:state.trace_end??0,...(animated||capture?{poses:true,camera_frames:true}:{}),
-     ...(capture?{replay_frames:true}:{})});
+     ...(capture?{replay_frames:true}:{}),...(timing?{timings:true}:{})});
+   if(timing&&timing===replay?.liveTiming&&running&&!document.hidden)timing.step(sent,performance.now(),r.state.t,r.timings);
    if(animated)requestCostMs+=.24*(Math.min(350,performance.now()-sent)-requestCostMs);
    state={config:state.config,user_controller:state.user_controller,...r.state};
    samples.push(...r.samples);if(samples.length>1200)samples=samples.slice(-1200);
@@ -915,6 +924,7 @@ function frame(now){
    renderer.render(scene,camera);
    rendered.t=p?.t??0;rendered.x=car.position.x;rendered.y=-car.position.z;
    rendered.yaw_deg=THREE.MathUtils.radToDeg(car.rotation.y);rendered.frame++;
+   if(running&&!reviewing&&!document.hidden&&!qaMode&&p)replay?.liveTiming?.frame(now,p.t,motion.buffered);
  }
  if(done){finishing=false;running=false;$('start').textContent='重新测试';settleBatch();}
  pump();

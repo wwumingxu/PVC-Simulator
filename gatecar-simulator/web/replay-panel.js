@@ -1,4 +1,5 @@
 import {createLapReplay,createReplayArchive,REPLAY_LIMIT} from './lap-replay.js?v=5';
+import {createLivePlaybackTiming} from './live-playback-timing.js';
 
 const $=id=>document.getElementById(id);
 const statuses={passed:'完赛',incomplete:'未走完整圈',collision:'碰撞',off_track:'驶离赛道',stopped:'停车',timeout:'超时',interrupted:'中断'};
@@ -8,7 +9,7 @@ const clamp=(n,end)=>Math.max(0,Math.min(end,n));
 // it never calls /api/step, enters the run journal, or changes controller state.
 export function installReplayPanel(sim) {
   const mode=sim.mode, panel=$('replayPanel'), slider=$('replaySeek'), picker=$('replayList');
-  let live=null,selected=null,review=null,observed=null,seekTarget=null,position=0,playing=false,wall=0;
+  let live=null,liveTiming=null,selected=null,review=null,observed=null,seekTarget=null,position=0,playing=false,wall=0;
   let enabled=false,locked=false,loading=false,closed=false,token=0,revision=0,rows=[],lastDraw=-Infinity;
   let message='',warning='',lastControls='',pending=null;
   let libraryReady=false,editing=false,editJob=null,libraryCount='',notice='';
@@ -99,6 +100,7 @@ export function installReplayPanel(sim) {
   function finish(status){
     if(!live||closed||live.duration<=0)return;
     const tape=live;closed=true;message='正在保存本次回放…';sync(true);
+    tape.meta.livePlaybackTiming=liveTiming.finish();
     const job=archive.save(tape,{status,endedAt:new Date().toISOString(),label:tape.meta.label});
     pending=Promise.resolve(job).then(r=>{
       if(live===tape){
@@ -112,11 +114,11 @@ export function installReplayPanel(sim) {
   }
   function reset(){
     closeReview();if(live&&!closed)finish('interrupted');
-    live=null;selectLive();closed=false;message='';notice='';sync(true);
+    live=liveTiming=null;selectLive();closed=false;message='';notice='';sync(true);
   }
   function begin(meta,s){
     if(!enabled||live||s?.status!=='ready')return;
-    live=createLapReplay(meta,s);closed=false;message='';notice='';selectLive();sync(true);
+    live=createLapReplay(meta,s);liveTiming=createLivePlaybackTiming();closed=false;message='';notice='';selectLive();sync(true);
   }
   function append(s,poses,images,samples,terminal){
     if(!live||closed)return;
@@ -212,6 +214,7 @@ export function installReplayPanel(sim) {
   window.addEventListener('pagehide',()=>{if(live&&!closed)finish('interrupted');});
   return {
     begin,append,reset,open,step,
+    get liveTiming(){return live&&!closed&&!review?liveTiming:null;},
     leave(){closeReview();selectLive();sync(true);},
     configure(on){enabled=!!on;void refresh();sync(true);},
     lock(on){locked=!!on;sync(true);},

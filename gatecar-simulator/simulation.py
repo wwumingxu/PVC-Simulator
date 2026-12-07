@@ -1,5 +1,6 @@
 """Fixed-step PVC track simulator with an 80 × 60 vehicle camera."""
 import math,json,csv,io,collections,base64
+from time import perf_counter_ns
 import numpy as np
 from native_core import NativeCore
 from course import Course
@@ -288,7 +289,10 @@ class Simulation(TrackCamera):
             self.active_gate_index=int(np.argmin(abs(diffs)))
         else:self.active_gate_index=0
         self.field=self.fields[self.active_gate_index]
-    def step(self,n=10,trace_from=None,*,poses=False,camera_frames=False,replay_frames=False):
+    def step(self,n=10,trace_from=None,*,poses=False,camera_frames=False,replay_frames=False,timings=False):
+        if timings:
+            started=perf_counter_ns()
+        controller_durations=[] if timings else None
         n=max(1,min(200,int(n)));samples=[]
         frames=[] if camera_frames or replay_frames else None
         for _ in range(n):
@@ -305,7 +309,7 @@ class Simulation(TrackCamera):
             i=dict(adc_l=adc[0],adc_r=adc[1],wheel_l=self.vl*DT*cp,wheel_r=self.vr*DT*cp,gyro_z=-math.degrees(self.yawrate),
                 visual_error=frame['error'],visual_element=self.element_code,frame_new=int(new_frame),line_valid=int(frame['line']),gap_hint=int(frame['gap']),arm=int(self.tick==0),
                 kill=int(c['kill_s']>=0 and self.time>=c['kill_s']),finish_mark=0)
-            o=self.user_step(i) if c['controller']=='user_code' else self.manual_step(i)
+            o=self.user_step(i,controller_durations) if c['controller']=='user_code' else self.manual_step(i)
             self.output=o
             if o['gate']!=self.previous_gate:
                 self.events.append(dict(t=round(self.time,3),event=GATES[o['gate']],fault=FAULTS[o['fault']]));self.previous_gate=o['gate']
@@ -401,15 +405,24 @@ class Simulation(TrackCamera):
                     h,pitch = self.terrain.chassis(*xy,math.cos(yaw),math.sin(yaw),self.cfg['wheelbase'])
                     pose.extend((h,math.degrees(pitch)))
                 response['poses'].append(pose)
+        if timings:
+            response['timings']=dict(step_ms=(perf_counter_ns()-started)/1e6,
+                controller_ms=sum(controller_durations)/1e6,controller_max_ms=max(controller_durations,default=0)/1e6,
+                controller_calls=len(controller_durations))
         return response
-    def user_step(self,i):
+    def user_step(self,i,controller_durations=None):
         c=self.cfg
         image=self.current_frame['mask']
         if not image:image=bytes(4800) if self.user_controller.kind=='c' else [0]*4800
         sensors=controller_input(c,i,image,self.time)
         try:
             if self.user_controller.kind=='c' and i['frame_new']:sensors['camera_calibration']=self.current_frame['calibration']
-            r=self.user_controller.step(sensors)
+            if controller_durations is None:
+                r=self.user_controller.step(sensors)
+            else:
+                started=perf_counter_ns()
+                try:r=self.user_controller.step(sensors)
+                finally:controller_durations.append(perf_counter_ns()-started)
             if i['frame_new']:
                 self.vision_debug=r.get('vision_debug')
                 self.analyzed_camera=None;self.analyzed_capture_t=None

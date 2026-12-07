@@ -20,14 +20,21 @@ function statePose(s) {
  *  All public times are simulation seconds, except the optional wall-clock arguments (ms). */
 export function createMotionPlayback() {
   let rows = [], head = 0, time = 0, rate = 1, lastWall = null;
-  let playing = false, priming = true, ended = false;
+  let playing = false, priming = true, ended = false, automatic = false;
+  let recentWait = 0;
   let arrival = null, meanGap = null, jitter = 0;
   const output = {t:0, x:0, y:0, yaw_deg:0, steer_deg:0, terrain_visual_height:0, terrain_visual_pitch_deg:0};
   const last = () => rows[rows.length - 1];
   const buffered = () => rows.length ? Math.max(0, last()[0] - time) : 0;
   // Size the cushion in wall time. At 4x the producer must supply four times as
   // many simulation seconds to cover the same arrival jitter.
-  const targetLead = () => rate * clamp(1.2 * (meanGap ?? 0) + 2 * jitter, 0.140, 0.320);
+  function targetLead() {
+    const typical = 1.2 * (meanGap ?? 0) + 2 * jitter;
+    // An automatic lap can compute further ahead than a manually driven car.
+    // Retain headroom for occasional slow replies even after several fast ones.
+    return rate * (automatic ? clamp(Math.max(typical, 1.25 * recentWait), .70, 1.20)
+                             : clamp(typical, .140, .320));
+  }
 
   function moveTo(next, stopAtGap = false) {
     while (head + 1 < rows.length && rows[head + 1][0] <= next + EPS) {
@@ -108,7 +115,8 @@ export function createMotionPlayback() {
     head = 0;
     time = p ? p[0] : 0;
     lastWall = now;
-    playing = ended = false;
+    playing = ended = automatic = false;
+    recentWait = 0;
     priming = true;
     arrival = meanGap = null;
     jitter = 0;
@@ -130,6 +138,7 @@ export function createMotionPlayback() {
     advance(now);
     if (arrival !== null && now > arrival) {
       const gap = (now - arrival) / 1000;
+      if (automatic && playing) recentWait = Math.max(.95 * recentWait, Math.min(1, gap));
       if (gap < 0.5) {
         if (meanGap !== null) jitter += 0.18 * (Math.abs(gap - meanGap) - jitter);
         meanGap = meanGap === null ? gap : lerp(meanGap, gap, 0.15);
@@ -187,8 +196,9 @@ export function createMotionPlayback() {
     rows.push(end);
   }
 
-  function play(newRate = 1, now = clockNow()) {
+  function play(newRate = 1, now = clockNow(), automaticLap = false) {
     advance(now);
+    automatic = automaticLap;
     if (finite(newRate) && newRate > 0) rate = newRate;
     if (!playing) {
       playing = true;
@@ -196,6 +206,7 @@ export function createMotionPlayback() {
       arrival = now;
       meanGap = null;
       jitter = 0;
+      recentWait = 0;
     }
   }
 

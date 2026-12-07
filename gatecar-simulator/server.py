@@ -208,7 +208,7 @@ class Handler(SimpleHTTPRequestHandler):
                     cursor=int(data['trace_from']) if 'trace_from' in data else None
                     return self.json(sim.step(data.get('ticks',10),cursor,poses=data.get('poses') is True,
                                               camera_frames=data.get('camera_frames') is True,
-                                              replay_frames=data.get('replay_frames') is True))
+                                              replay_frames=data.get('replay_frames') is True,timings=data.get('timings') is True))
                 if self.path=='/api/run':
                     remaining=max(1,min(36000,int(data.get('ticks',18000))))
                     while remaining>0 and sim.status in ['ready','running']:
