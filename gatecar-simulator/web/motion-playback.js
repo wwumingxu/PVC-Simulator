@@ -27,7 +27,7 @@ export function createMotionPlayback() {
   const buffered = () => rows.length ? Math.max(0, last()[0] - time) : 0;
   // Size the cushion in wall time. At 4x the producer must supply four times as
   // many simulation seconds to cover the same arrival jitter.
-  const targetLead = () => rate * clamp(Math.max(0.080, 1.2 * (meanGap ?? 0)) + 2 * jitter, 0.080, 0.240);
+  const targetLead = () => rate * clamp(1.2 * (meanGap ?? 0) + 2 * jitter, 0.140, 0.320);
 
   function moveTo(next, stopAtGap = false) {
     while (head + 1 < rows.length && rows[head + 1][0] <= next + EPS) {
@@ -50,7 +50,9 @@ export function createMotionPlayback() {
     // A suspended tab / sleeping PC must not consume time spent away.
     if (!playing || !rows.length || elapsed > 0.5) return;
     const lead = buffered(), target = targetLead();
-    if (priming && !ended && lead + EPS < target * 0.65) return;
+    // Collect a full cushion before the first moving frame or after an underrun.
+    // A single short packet can arrive well before the rest of the startup work.
+    if (priming && !ended && lead + EPS < target) return;
     priming = false;
     // Only ease off near starvation. During normal running a second on the
     // clock is exactly rate simulation seconds, regardless of packet cadence.

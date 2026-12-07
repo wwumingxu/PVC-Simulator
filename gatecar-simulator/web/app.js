@@ -5,7 +5,7 @@ import {buildPvcTrack,TRACK_BLUE} from './pvc-scene.js';
 import {courseLabel} from './course-labels.js';
 import {createTrail,createRecordedTrail,rampHeightSampler} from './live-view.js?v=13';
 import {createVisionPanel,namedAngle,showLensCoverage as displayLensCoverage} from './vision-panel.js?v=1';
-import {createMotionPlayback} from './motion-playback.js?v=2';
+import {createMotionPlayback} from './motion-playback.js?v=3';
 import {createVehicleDetail} from './vehicle-detail.js?v=1';
 import {installParameterHelp,describeSpeedScale,describeParameter} from './parameter-help.js?v=7';
 import {installTrainingPanel} from './training-panel.js?v=7';
@@ -650,10 +650,10 @@ let requestCostMs=20;
 function pump(){
  if(!running||replay?.reviewing||changesPending||document.hidden||inflight||cameraTask||!state||terminal.has(state.status))return;
  const rate=playbackRate();
- if(motion.buffered>=motion.targetLead)return;
+ if(motion.buffered+1e-7>=motion.targetLead)return;
  // A fast local link yields frequent camera frames. If requests take longer,
  // ask for a longer slice so the renderer can keep following the trajectory.
- const span=Math.max(.04,Math.min(.16,requestCostMs*.0015+.014))*rate;
+ const span=Math.max(.060,Math.min(.120,requestCostMs*.0015+.014))*rate;
  const ticks=4*Math.min(50,Math.max(1,Math.ceil(span/.020)));
  void advance(ticks,true);
 }
@@ -689,7 +689,7 @@ async function advance(ticks,animated=false){
 }
 function update(s,animated=false,poses,images){
  if(!s)return;window.__simTest.state=s;
- if(s.status==='ready')replay?.reset();
+ if(s.status==='ready'){requestCostMs=20;replay?.reset();}
  // Grading uses every original engine sample, independently of screen refresh.
  learning?.observe(s);
  const now=performance.now();updateTrail?.(s,trailHeight);

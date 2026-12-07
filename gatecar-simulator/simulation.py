@@ -252,7 +252,8 @@ class Simulation(TrackCamera):
         mask,frame=self.render_camera()
         self.camera_mask=mask;self.camera_capture_t=frame['capture_t']=round(self.time,4);self.camera_capture_lens=self.lens
         # Retain the exact exposure with its lens, including when delivery is delayed.
-        frame['mask']=mask.reshape(-1).tolist()
+        python_controller=self.user_controller is not None and self.user_controller.kind=='python'
+        frame['mask']=mask.reshape(-1).tolist() if python_controller else mask.tobytes()
         frame['camera_width']=self.camera_width;frame['camera_height']=self.camera_height
         frame['calibration']=(*self.lens,self.cfg['road_width'])
         self.camera_queue.append((self.time+self.cfg['camera_delay_ms']/1000,frame))
@@ -403,7 +404,8 @@ class Simulation(TrackCamera):
         return response
     def user_step(self,i):
         c=self.cfg
-        image=self.current_frame.get('mask') or [0]*4800
+        image=self.current_frame['mask']
+        if not image:image=bytes(4800) if self.user_controller.kind=='c' else [0]*4800
         sensors=controller_input(c,i,image,self.time)
         try:
             if self.user_controller.kind=='c' and i['frame_new']:sensors['camera_calibration']=self.current_frame['calibration']
@@ -412,7 +414,7 @@ class Simulation(TrackCamera):
                 self.vision_debug=r.get('vision_debug')
                 self.analyzed_camera=None;self.analyzed_capture_t=None
                 if self.vision_debug is not None:
-                    pixels=np.asarray(image,dtype=np.uint8)
+                    pixels=np.frombuffer(image,dtype=np.uint8) if isinstance(image,bytes) else np.asarray(image,dtype=np.uint8)
                     self.analyzed_camera=pixels.reshape(self.current_frame['camera_height'],self.current_frame['camera_width'])
                     self.analyzed_capture_t=self.current_frame['capture_t']
             speed=max(-2.,min(c['motor_max_speed'],float(r['speed_m_s'])))

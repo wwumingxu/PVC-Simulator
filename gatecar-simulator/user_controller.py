@@ -73,6 +73,7 @@ def _worker(conn,kind,path):
             calibrate=getattr(lib,'gatecar_camera_calibration_v1',None)
             if calibrate:calibrate.argtypes=[ctypes.c_double]*4;calibrate.restype=None
             last_calibration=None
+            last_camera=None
         state=None;conn.send(('ready',True))
         while True:
             op,payload=conn.recv()
@@ -84,6 +85,7 @@ def _worker(conn,kind,path):
                     if elements:elements(payload.get('vision_elements',True))
                     if twins:twins(int(payload.get('run_figure8',False)))
                     last_calibration=None
+                    last_camera=None
                 conn.send(('ok',None))
             elif op=='step':
                 if kind=='python':result=module.step(payload,state)
@@ -95,7 +97,11 @@ def _worker(conn,kind,path):
                     for k,_ in CInput._fields_:
                         if k in ['api_version','struct_size','camera_gray']:continue
                         setattr(i,k,payload[k])
-                    i.camera_gray[:]=payload['camera_gray']
+                    if payload['camera_gray'] is not None:
+                        last_camera=payload['camera_gray']
+                    if not isinstance(last_camera,bytes) or len(last_camera)!=CInput.camera_gray.size:
+                        raise ValueError('C 控制器需要完整的 80×60 灰度图像')
+                    ctypes.memmove(ctypes.addressof(i)+CInput.camera_gray.offset,last_camera,len(last_camera))
                     o=COutput();lib.gatecar_step(ctypes.byref(i),ctypes.byref(o))
                     result={k:getattr(o,k) for k,_ in COutput._fields_}
                     if vision and i.frame_new:
@@ -118,6 +124,7 @@ def _worker(conn,kind,path):
 class UserController:
     def __init__(self,kind,path,manifest,step_timeout=.1):
         self.kind=kind;self.path=str(path);self.manifest=manifest;self.step_timeout=step_timeout
+        self._last_camera=None
         context=mp.get_context('spawn');self.conn,child=context.Pipe()
         self.process=context.Process(target=_worker,args=(child,kind,self.path),daemon=True)
         self.process.start();child.close()
@@ -141,9 +148,16 @@ class UserController:
         if self.kind=='c':keys.append('vision_elements')
         settings={k:config[k] for k in keys}
         if self.kind=='c':settings['run_figure8']=bool(config.get('vision_elements',True))
+        self._last_camera=None
         return self._call('reset',settings,2)
 
     def step(self,sensors):
+        if self.kind=='c':
+            # The ABI receives all pixels on every tick. Only transport changed
+            # bytes to the worker; frame_new remains the sensor delivery flag.
+            pixels=bytes(sensors['camera_gray'])
+            sensors=dict(sensors,camera_gray=None if pixels==self._last_camera else pixels)
+            self._last_camera=pixels
         raw=self._call('step',sensors,self.step_timeout)
         if not isinstance(raw,dict):raise ControllerError('step返回值必须是字典')
         result=dict(speed_m_s=0.,steer_deg=0.,fan=0.,enabled=False,use_pwm=False,left_pwm=0,right_pwm=0,gate_state=0,fault=0)
