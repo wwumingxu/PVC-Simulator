@@ -486,6 +486,21 @@ test('a cross-ring crosses the same point twice via a tangent, mirrorable 270 de
   assert.throws(()=>G.makePiece('cross-ring',{side:'invalid'}),/方向/);
 });
 
+test('two default quarter turns join a default cross-ring to a default crossing', () => {
+  for (const side of ['left','right']) {
+    const ring = G.makePiece('cross-ring',{id:'ring',side,x:1.2,y:-2,heading:32});
+    const bendType = side === 'left' ? 'curve-right' : 'curve-left';
+    const first = G.connect(G.makePiece(bendType,{id:'first'}),'out',at(ring,'in'));
+    const second = G.connect(G.makePiece(bendType,{id:'second'}),'in',at(ring,'out'));
+    const cross = G.connect(G.makePiece('cross',{id:'cross'}),'out',at(second,'out'));
+    const layout = G.analyze([ring,first,second,cross]);
+    assert.equal(layout.connections.length,4);
+    assert.equal(layout.components,1);
+    const freeSide = side === 'left' ? 'side-in' : 'side-out';
+    assert.deepEqual(layout.openPorts.map(p=>[p.pieceId,p.key]),[['cross','in'],['cross',freeSide]]);
+  }
+});
+
 test('stacked, malformed and duplicate pieces never quietly become a valid course', () => {
   const [a,b]=G.example('oval');
   const dup=G.analyze([a,b,{...b,id:'b2'}]);assert.ok(dup.problems.some(t=>t.includes('重叠')));

@@ -16,7 +16,7 @@ var TrackPieces = (() => {
     'ring-right':  {label:'右环岛',   defaults:{length:1.2,radius:.65},  limits:{length:[.5,20],radius:[.5,8]}},
     figure8:       {label:'八字环岛', defaults:{length:1.2,radius:.65},  limits:{length:[.5,20],radius:[.5,8]}},
     cross:         {label:'十字路口', defaults:{length:1.2},             limits:{length:[1,20]}},
-    'cross-ring':  {label:'十字圆环', defaults:{length:.35,radius:.65,side:'left'}, limits:{length:[.25,20],radius:[.5,8]}}
+    'cross-ring':  {label:'十字圆环', defaults:{length:.375,radius:.65,side:'left'}, limits:{length:[.25,20],radius:[.5,8]}}
   };
   const fields = {length:'长度',radius:'半径',angle:'转角'};
   const norm = a => ((a % 360 + 540) % 360) - 180;
