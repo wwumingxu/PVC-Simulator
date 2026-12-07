@@ -7,6 +7,19 @@ const approx = (a,b,tol=1e-9) => assert.ok(Math.abs(a-b)<tol,`${a} ≠ ${b}`);
 const angleDiff = (a,b) => Math.atan2(Math.sin(radians(a-b)),Math.cos(radians(a-b)))/radians(1);
 const at = (p,key) => G.ports(p).find(q=>q.key===key);
 
+test('clipboard copies retain road and fixture parameters independently of the source',()=>{
+  const ramp={id:'ramp',kind:'ramp',part:0,along:.86,height:.11,angle:20,radius:.15,platform:.33};
+  const brick={id:'brick',kind:'brick',part:0,along:2.96,offset:-.162};
+  const road=G.makePiece('straight',{id:'original',length:3.6,heading:18,features:[ramp,brick]});
+  const copy=G.makePiece(road.type,{...road,id:'copy',x:1,y:-1});
+  assert.deepEqual(copy,{...road,id:'copy',x:1,y:-1});
+  copy.features[0].height=.14;
+  assert.deepEqual(road.features,[ramp,brick]);
+  const copiedBrick=G.readFeature(brick);
+  assert.deepEqual(copiedBrick,brick);
+  assert.notStrictEqual(copiedBrick,brick);
+});
+
 test('flipping a curve mirrors the road and its brick around the pinned port tangent',()=>{
   const brick={id:'red',kind:'brick',part:0,along:.53,offset:.164};
   for(const type of ['curve-left','curve-right']) for(const key of ['in','out']) {

@@ -57,6 +57,8 @@
   const selectedPiece=()=>doc.pieces.find(p=>p.id===selected);
   const selectedFixture=()=>selectedPiece()?.features?.find(f=>f.id===featureId);
   let fixturePreview=null,fixtureHint='',copiedFeatures=null;
+  let pasteFixture=null,boardCursor=null;
+  const fixtureSettings=()=>pasteFixture??fixtureDefaults[tool];
   const open=()=>analysis.openPorts;
   const activePort=()=>open().find(p=>keyOf(p)===focusPort);
   function nextPort(){return activePort()||open().find(p=>p.pieceId===selected&&p.key==='out')||open().filter(p=>p.key==='out').at(-1)||open().at(-1);}
@@ -374,7 +376,7 @@
     properties();statusText();
   }
   function properties(){
-    const holder=$('properties'),fixture=isFixture(tool)?{...fixtureDefaults[tool],kind:tool}:tool==='select'&&selectedFixture();
+    const holder=$('properties'),fixture=isFixture(tool)?{...fixtureSettings(),kind:tool}:tool==='select'&&selectedFixture();
     if(fixture){F.inspector(holder,fixture,isFixture(tool),changeFixtureProperty,removeSelected,()=>setTool('select'));return;}
     const placing=kind(tool),p=placing?{type:tool,...defaults[tool]}:tool==='select'?selectedPiece():null;
     if(!p){holder.innerHTML='<div class="intro-card"><strong id="propertyTitle">从画布选一块元件</strong><p>选中后可改长度、半径或朝向。</p></div><ol class="guide-steps"><li><b>01</b><span>选元件，点画布放下。</span></li><li><b>02</b><span>在绿色接口点一下，下一段会自动对齐。</span></li><li><b>03</b><span>接成一圈后，点「去仿真试跑」。</span></li></ol>';return;}
@@ -393,8 +395,8 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     if(placing)$('donePlacing').onclick=()=>setTool('select');
     if(!placing){$('delete').onclick=removeSelected;$('duplicate').onclick=duplicate;if($('replaceType'))$('replaceType').onchange=ev=>replaceSelected(ev.target.value);$('startHere').onclick=()=>{checkpoint();doc.pieces=[p,...doc.pieces.filter(z=>z!==p)];remember();notify('棋盘格已移到这个元件的入口，绿箭头是新的发车方向。');};}
   }
-  function setTool(t){
-    tool=t;gesture=null;ghost=null;copiedFeatures=null;clearFixturePreview();portMark=null;pointer=null;lastHint='';
+  function setTool(t,fixtureTemplate=null){
+    tool=t;gesture=null;ghost=null;copiedFeatures=null;pasteFixture=fixtureTemplate;clearFixturePreview();portMark=null;pointer=null;lastHint='';
     placementFlip=null;if(kind(t))lastPlacement=null;
     renderUI();draw();
   }
@@ -414,14 +416,14 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     return pieces.map(p=>p.id!==host?p:{...p,features:[...(p.features||[]),f]});
   }
   function changeFixtureProperty(key,value){
-    const placing=isFixture(tool),f=placing?{kind:tool,...fixtureDefaults[tool]}:selectedFixture();
+    const placing=isFixture(tool),f=placing?{kind:tool,...fixtureSettings()}:selectedFixture();
     if(!f)return;
     try{
       if(!Number.isFinite(value))throw Error('请输入有效数值。');
       if(placing){
         const updated={...f,[key]:value};
         M.rampLength(updated);
-        fixtureDefaults[tool][key]=value;refreshGhost();renderUI();draw();return;
+        fixtureSettings()[key]=value;refreshGhost();renderUI();draw();return;
       }
       const host=selectedPiece();
       let updated={...f,[key]:value};
@@ -436,7 +438,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   }
   function candidateAt(point,drag,hostId){
     const kind=drag?drag.feature.kind:tool;
-    const options={...(drag?drag.feature:fixtureDefaults[kind])};
+    const options={...(drag?drag.feature:fixtureSettings())};
     // Re-evaluate the side and lateral clearance at the new pointer position.
     if(drag){
       delete options.offset;
@@ -458,8 +460,11 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       const {host,feature}=candidateAt(at,drag,hostId);
       const pieces=withFixture(drag?drag.rest:doc.pieces,host.id,feature);
       checkpoint();doc.pieces=pieces;selected=host.id;featureId=feature.id;focusPort='';
-      tool='select';pointer=null;remember();
-    }catch(err){notify(err.message,true);}
+      const wasPasted=!!pasteFixture;
+      tool='select';pasteFixture=null;pointer=null;remember();
+      if(wasPasted)notify('已粘贴'+F.names[feature.kind]+'。');
+      return true;
+    }catch(err){notify(err.message,true);return false;}
   }
   function movePoint(g,e){
     const at=coords(e);
@@ -540,13 +545,15 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     ghost=ghostAlignment=ghostJoint=null;
     if(pointer&&isFixture(tool)&&gesture?.kind!=='pan')updateFixturePreview(pointer,null,pointer.hostId);
   }
-  function add(piece,alignment=null,anchorKey=null){
+  function add(piece,alignment=null,anchorKey=null,selectCopy=false){
     if(!piece)return false;
     if(doc.pieces.length>=M.MAX_PIECES){notify(`最多可放 ${M.MAX_PIECES} 个元件。`,true);return false;}
     if(piece.type==='figure8'&&doc.pieces.some(p=>p.type==='figure8')){notify('一张地图最多放一个八字环岛；单侧环岛可以重复放。',true);return false;}
-    const q=M.makePiece(piece.type,{...piece,...(copiedFeatures?{features:copiedFeatures}:{}),id:uid()});
+    const q=M.makePiece(piece.type,{...piece,id:uid()});
     const pieces=[...doc.pieces,q];try{validateFixtures(pieces);}catch(err){notify(err.message,true);return false;}
-    checkpoint();doc.pieces=pieces;selected=q.id;featureId=null;focusPort=keyOf(M.ports(q).find(p=>p.key==='out'));pointer=null;remember();
+    checkpoint();doc.pieces=pieces;selected=q.id;featureId=null;focusPort=keyOf(M.ports(q).find(p=>p.key==='out'));
+    if(selectCopy){tool='select';copiedFeatures=null;pasteFixture=null;}
+    pointer=null;remember();
     lastPlacement={piece:q,alignment,anchorKey};
     return true;
   }
@@ -556,9 +563,10 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   }
   function append(){
     if(!kind(tool))return;
-    if(!doc.pieces.length){add(M.makePiece(tool,{...defaults[tool],id:'~preview',x:view.cx,y:view.cy}));return;}
+    const piece=M.makePiece(tool,{...defaults[tool],id:'~preview',features:copiedFeatures??undefined});
+    if(!doc.pieces.length){add({...piece,x:view.cx,y:view.cy});return;}
     const target=nextPort();if(!target)return;
-    const fitted=M.connect(M.makePiece(tool,{...defaults[tool],id:'~preview'}),'in',target);
+    const fitted=M.connect(piece,'in',target);
     if(add(fitted,null,'in')){const b=M.bounds([fitted]),sz=size(),h=view.w*sz.h/sz.w;
       if(b.minX<view.cx-view.w/2||b.maxX>view.cx+view.w/2||b.minY<view.cy-h/2||b.maxY>view.cy+h/2)fit();}
   }
@@ -658,6 +666,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     portMark=null;clearFixturePreview();if(cancel){ghost=null;pointer=null;}draw();
   }
   board.addEventListener('pointerdown',e=>{
+    boardCursor={clientX:e.clientX,clientY:e.clientY};
     if(gesture||paletteDrag||e.button>1)return;
     const pt=coords(e),explicit=portFrom(e.target),handle=e.target.closest('[data-resize-end]');
     const id=e.target.closest('[data-piece-id]')?.dataset.pieceId, fixtureNode=e.target.closest('#featuresLayer [data-feature-id]');
@@ -685,6 +694,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     board.setPointerCapture(e.pointerId);draw();
   });
   board.addEventListener('pointermove',e=>{
+    boardCursor={clientX:e.clientX,clientY:e.clientY};
     if(paletteDrag)return;
     if(!gesture){
       if((kind(tool)||isFixture(tool))&&!panKey){setPointer(e,portFrom(e.target));schedule();}
@@ -704,7 +714,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   });
   board.addEventListener('pointerup',e=>finishGesture(e));board.addEventListener('pointercancel',e=>finishGesture(e,true));
   board.addEventListener('lostpointercapture',e=>{if(gesture?.id===e.pointerId)finishGesture(e,true);});
-  board.addEventListener('pointerleave',()=>{if(!gesture&&!paletteDrag){pointer=null;ghost=null;clearFixturePreview();portMark=null;schedule();}});
+  board.addEventListener('pointerleave',()=>{boardCursor=null;if(!gesture&&!paletteDrag){pointer=null;ghost=null;clearFixturePreview();portMark=null;schedule();}});
   board.addEventListener('wheel',e=>{e.preventDefault();if(!gesture)zoom(e.deltaY>0?1.14:1/1.14,coords(e));},{passive:false});
   const palette=$('palette');
   palette.addEventListener('click',e=>{
@@ -864,6 +874,62 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   }
   window.addEventListener('keydown',changeSnapModifier);
   window.addEventListener('keyup',changeSnapModifier);
+  // Use the native clipboard events so the same shortcuts also work across editor tabs.
+  const clipboardHeader='GateCar 赛道元件 v1\n';
+  function canUsePieceClipboard(e){
+    const target=e.target instanceof Element?e.target:null;
+    return !!e.clipboardData&&board.dataset.ready==='true'&&!gesture&&!paletteDrag&&!$('freePreview').open&&
+      (target===$('piecePicker')||!target?.closest('input:not([type=checkbox]),textarea,select,[contenteditable]:not([contenteditable=false])'));
+  }
+  document.addEventListener('copy',e=>{
+    if(!canUsePieceClipboard(e)||tool!=='select'||!window.getSelection()?.isCollapsed)return;
+    const fixture=selectedFixture(),piece=selectedPiece();
+    if(!piece)return;
+    const data=fixture?{fixture}:{piece};
+    e.clipboardData.setData('text/plain',clipboardHeader+JSON.stringify(data));
+    e.preventDefault();
+    notify('已复制'+(fixture?F.names[fixture.kind]:M.catalog[piece.type].label)+'，按 Ctrl+V 粘贴。');
+  });
+  function pasteRoad(piece,at,hostId){
+    const source=doc.pieces.find(p=>p.id===piece.id);
+    const overSource=source&&source.id===hostId&&source.x===piece.x&&source.y===piece.y;
+    let position=at&&!overSource?at:piece;
+    if(!at){
+      const {w,h}=size();
+      if(Math.abs(piece.x-view.cx)>view.w/2||Math.abs(piece.y-view.cy)>view.w*h/w/2)
+        position={x:view.cx,y:view.cy};
+    }
+    let {x,y}=position;
+    // Step forward and to the side in the road's frame, including on diagonal straights.
+    const step=Math.max(M.ROAD_WIDTH+.08,metre()*20),angle=piece.heading*rad;
+    const dx=step*(Math.cos(angle)+Math.sin(angle)),dy=step*(Math.sin(angle)-Math.cos(angle));
+    while(doc.pieces.some(p=>p.type===piece.type&&p.heading===piece.heading&&Math.hypot(p.x-x,p.y-y)<1e-6)){
+      x+=dx;y+=dy;
+    }
+    if(add({...piece,x,y},null,null,true))notify('已粘贴'+M.catalog[piece.type].label+'，可直接拖动副本。');
+  }
+  document.addEventListener('paste',e=>{
+    if(!canUsePieceClipboard(e))return;
+    const text=e.clipboardData.getData('text/plain');
+    if(!text.startsWith(clipboardHeader))return;
+    e.preventDefault();
+    try{
+      const data=JSON.parse(text.slice(clipboardHeader.length));
+      const at=boardCursor&&overBoard(boardCursor)?coords(boardCursor):null;
+      const hostId=at&&hitHost(document.elementFromPoint(boardCursor.clientX,boardCursor.clientY));
+      if(data.piece){
+        const piece=M.makePiece(data.piece.type,data.piece);
+        pasteRoad(piece,at,hostId);
+      }else{
+        const fixture=M.readFeature(data.fixture);
+        const settings=fixture.kind==='brick'?{offset:fixture.offset}:
+          Object.fromEntries(Object.keys(M.featureDefaults.ramp).map(k=>[k,fixture[k]]));
+        setTool(fixture.kind,settings);
+        if(at&&hostId&&commitFixture(at,null,hostId))return;
+        statusText('点目标白道放下'+F.names[fixture.kind]+'副本，按 Esc 取消。');
+      }
+    }catch(err){notify(err.message,true);}
+  });
   function chooseMirroredTool(piece){
     defaults[piece.type]={...defaults[tool],radius:piece.radius,angle:piece.angle};
     tool=piece.type;
@@ -927,7 +993,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     }
   });
   window.addEventListener('keyup',e=>{if(!$('freePreview').open&&e.key===' '){panKey=false;refreshGhost();draw();}});
-  window.addEventListener('blur',()=>{panKey=false;paletteDrag=null;gesture=null;pointer=null;ghost=null;clearFixturePreview();portMark=null;schedule();});
+  window.addEventListener('blur',()=>{boardCursor=null;panKey=false;paletteDrag=null;gesture=null;pointer=null;ghost=null;clearFixturePreview();portMark=null;schedule();});
   // Restore before allowing edits so a late service reply cannot replace a newly placed piece.
   const sections=[$('palette').closest('main'),$('newMenu').closest('nav')];
   for(const section of sections)section.inert=true;

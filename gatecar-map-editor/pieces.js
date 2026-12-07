@@ -756,6 +756,6 @@ var TrackPieces = (() => {
 
   return {ROAD_WIDTH,MAX_PIECES,MAX_LENGTH,JOIN_M,JOIN_DEG,catalog,makePiece,sample,lengthOf,tangent,geometry,ports,
     connect,flipCurve,snap,snapToPorts,alignAxes,alignHorizontal,stretchStraight,fitCurveToStraight,analyze,bounds,exportTrack,example,
-    featureDefaults,placeFeature,featurePose,featureProblems,rampLength};
+    featureDefaults,readFeature,placeFeature,featurePose,featureProblems,rampLength};
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TrackPieces;
