@@ -8,8 +8,8 @@
   const groups = [['基础路段',['straight','curve-left','curve-right']],['赛道元素',['ring-left','ring-right','figure8','cross','cross-ring']],['路面设施',['ramp','brick','zebra']]];
   const tips = {
     straight:'选中直道后，拖两端的黄色双箭头可伸缩。另一端固定，直道方向不变。',
-    'curve-left':'从入口向左转。按 R 逆时针微调 15°，按 Shift+R 顺时针微调 15°。',
-    'curve-right':'从入口向右转。按 R 逆时针微调 15°，按 Shift+R 顺时针微调 15°。',
+    'curve-left':'从入口向左转。自由摆放时按 R 逆时针转 15°。吸到接口或参考线时，按 R 固定吸附端换为右弯。',
+    'curve-right':'从入口向右转。自由摆放时按 R 逆时针转 15°。吸到接口或参考线时，按 R 固定吸附端换为左弯。',
     'ring-left':'沿直道进入，在左侧绕一整圈后直行驶出。',
     'ring-right':'沿直道进入，在右侧绕一整圈后直行驶出。',
     figure8:'每处按行车方向先绕左环，再绕右环。可在同一张地图上重复放置。',
@@ -595,16 +595,18 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     }
     return M.alignAxes(raw,guidePorts,axes,tolerance,previous);
   }
-  function turnAtSnap(piece,joint,alignment,at,angle,previous){
+  function turnAtSnap(piece,joint,alignment,at,angle,flipSnappedCurve,previous){
     const guides=['horizontal','vertical'].filter(axis=>alignment?.[axis]&&$(axis+'Snap').checked);
     // Different ends may each line up with an axis. Pivot about the one nearest the pointer.
     const candidates=guides.map(axis=>alignment[axis].source);
     const distance=p=>Math.hypot(p.x-at.x,p.y-at.y);
-    const pinnedKey=joint?(joint.source?.key??'in'):previous?.pivotKey;
+    const pinnedKey=joint?(joint.source?.key??'in'):
+      (!guides.length||candidates.some(p=>p.key===previous?.pivotKey)?previous?.pivotKey:null);
     const ports=M.ports(piece);
     const pivot=ports.find(p=>p.key===pinnedKey)??
       candidates.reduce((best,p)=>!best||distance(p)<distance(best)?p:best,null)??ports[0];
-    const turned=M.connect(piece,pivot.key,{...pivot,heading:pivot.heading+180+angle});
+    const flip=flipSnappedCurve&&(joint||guides.length)&&(piece.type==='curve-left'||piece.type==='curve-right');
+    const turned=flip?M.flipCurve(piece,pivot.key):M.connect(piece,pivot.key,{...pivot,heading:pivot.heading+180+angle});
     const source=M.ports(turned).find(p=>p.key===pivot.key);
     const pinned={};
     for(const axis of guides){
@@ -621,6 +623,8 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   // Keep the user's angle on release, even if it opens the joint.
   function holdTurn(turn,at,alt){
     if(!turn||!turn.at||alt)return false;
+    if(turn.target&&!$('snap').checked)return false;
+    if(['horizontal','vertical'].some(axis=>turn.alignment?.[axis]&&!$(axis+'Snap').checked))return false;
     const distance=Math.hypot(at.x-turn.at.x,at.y-turn.at.y);
     return distance<(turn.holdPort&&$('snap').checked?snapRadius():1e-7);
   }
@@ -1123,23 +1127,32 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       }
     }catch(err){notify(err.message,true);}
   });
-  function turnActivePiece(angle){
+  function useToolPose(piece){
+    if(piece.type!==tool){
+      tool=piece.type;
+      defaults[tool].radius=piece.radius;
+      defaults[tool].angle=piece.angle;
+      if(copiedFeatures)copiedFeatures=piece.features;
+    }
+    defaults[tool].heading=piece.heading;
+  }
+  function turnActivePiece(angle,flipSnappedCurve){
     if(panKey)return false;
     if(gesture?.kind==='move'){
       const g=gesture;
       if(!g.preview)return false;
       const at=coords(g.lastPoint);
       const previous=holdTurn(g.turn,at,g.lastPoint.altKey)?g.turn:null;
-      const turn=turnAtSnap(g.preview,g.joint,g.alignment,at,angle,previous);
+      const turn=turnAtSnap(g.preview,g.joint,g.alignment,at,angle,flipSnappedCurve,previous);
       g.turn={...turn,at};
       updateMove(g,g.lastPoint);draw();return true;
     }
     if(gesture&&gesture.kind!=='place')return false;
     if(kind(tool)&&ghost&&pointer){
       const previous=holdTurn(placementTurn,pointer,pointer.alt)?placementTurn:null;
-      const turn=turnAtSnap(ghost,ghostJoint,ghostAlignment,pointer,angle,previous);
+      const turn=turnAtSnap(ghost,ghostJoint,ghostAlignment,pointer,angle,flipSnappedCurve,previous);
       placementTurn={...turn,at:pointer};
-      defaults[tool].heading=turn.piece.heading;
+      useToolPose(turn.piece);
       refreshGhost();renderUI();draw();return true;
     }
     if(gesture||paletteDrag||selectedFixture()||tool==='select'&&selection.length>1)return false;
@@ -1148,12 +1161,13 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     const joined=analysis.connections.flatMap(({a,b})=>[a,b]).filter(p=>p.pieceId===current.id);
     const last=lastPlacement?.piece===current?lastPlacement:null;
     const source=joined.find(p=>p.key===(last?.anchorKey??'in'))??joined[0];
-    const alignment=source?null:last?.alignment??alignPiece(current,false,null,1e-8);
+    // Only the placement or drag can establish a guide snap. Unrelated collinear ports do not flip a curve.
+    const alignment=source?null:last?.alignment;
     const turn=turnAtSnap(current,source?{source}:null,alignment,boardCursor?coords(boardCursor):current,
-      angle,last?.anchorKey?{pivotKey:last.anchorKey}:null);
+      angle,flipSnappedCurve,last?.anchorKey?{pivotKey:last.anchorKey}:null);
     changeRoad(current,turn.piece);
     lastPlacement={piece:turn.piece,alignment:turn.alignment,anchorKey:turn.pivotKey};
-    if(kind(tool)){defaults[tool].heading=turn.piece.heading;renderUI();}
+    if(kind(tool)){useToolPose(turn.piece);renderUI();}
     return true;
   }
   window.addEventListener('keydown',e=>{
@@ -1166,7 +1180,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       e.preventDefault();
       if(e.repeat)return;
       try{
-        if(turnActivePiece(angle)||gesture||paletteDrag||panKey)return;
+        if(turnActivePiece(angle,key==='r'&&!e.shiftKey)||gesture||paletteDrag||panKey)return;
         if(tool==='select'&&selection.length>1){
           const bundle=M.selectionBundle(doc.pieces,selection);
           commitGroup(M.rotateBundle(doc.pieces,bundle,angle),bundle.fixtures);
