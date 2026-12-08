@@ -8,8 +8,8 @@
   const groups = [['基础路段',['straight','curve-left','curve-right']],['赛道元素',['ring-left','ring-right','figure8','cross','cross-ring']],['路面设施',['ramp','brick','zebra']]];
   const tips = {
     straight:'选中直道后，拖两端的黄色双箭头可伸缩。另一端固定，直道方向不变。',
-    'curve-left':'从入口向左转。对齐参考线时按 R 绕对齐端点转 90°；接到接口时按 R 换为右弯。',
-    'curve-right':'从入口向右转。对齐参考线时按 R 绕对齐端点转 90°；接到接口时按 R 换为左弯。',
+    'curve-left':'从入口向左转。按 R 逆时针微调 15°，按 Shift+R 顺时针微调 15°。',
+    'curve-right':'从入口向右转。按 R 逆时针微调 15°，按 Shift+R 顺时针微调 15°。',
     'ring-left':'沿直道进入，在左侧绕一整圈后直行驶出。',
     'ring-right':'沿直道进入，在右侧绕一整圈后直行驶出。',
     figure8:'每处按行车方向先绕左环，再绕右环。可在同一张地图上重复放置。',
@@ -79,7 +79,6 @@
   let portMark=null,lastHint='',toastTimer,serial=1,draggedButton=null,geometryCache=new WeakMap();
   let ghostAlignment=null;
   let ghostJoint=null,placementTurn=null,lastPlacement=null;
-  const isBend=type=>type==='curve-left'||type==='curve-right';
   const selectedPiece=()=>doc.pieces.find(p=>p.id===selected);
   const selectedFixture=()=>selectedPiece()?.features?.find(f=>f.id===featureId);
   let fixturePreview=null,fixtureHint='',copiedFeatures=null;
@@ -596,14 +595,12 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     }
     return M.alignAxes(raw,guidePorts,axes,tolerance,previous);
   }
-  function turnAtSnap(piece,joint,alignment,at,angle,quarterTurn,previous){
-    if(joint&&!quarterTurn)return angle>0&&isBend(piece.type)?{piece:M.flipCurve(piece,joint.source?.key??'in'),joint}:null;
+  function turnAtSnap(piece,joint,alignment,at,angle,previous){
     const guides=['horizontal','vertical'].filter(axis=>alignment?.[axis]&&$(axis+'Snap').checked);
-    if(!quarterTurn&&!guides.length)return null;
     // Different ends may each line up with an axis. Pivot about the one nearest the pointer.
     const candidates=guides.map(axis=>alignment[axis].source);
     const distance=p=>Math.hypot(p.x-at.x,p.y-at.y);
-    const pinnedKey=joint?(joint.source?.key??'in'):quarterTurn?previous?.pivotKey:null;
+    const pinnedKey=joint?(joint.source?.key??'in'):previous?.pivotKey;
     const ports=M.ports(piece);
     const pivot=ports.find(p=>p.key===pinnedKey)??
       candidates.reduce((best,p)=>!best||distance(p)<distance(best)?p:best,null)??ports[0];
@@ -614,41 +611,28 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       const guide=alignment[axis];
       if(guide.source.key===pivot.key)pinned[axis]={source,target:guide.target};
     }
-    const result={piece:turned,alignment:pinned.horizontal||pinned.vertical?pinned:null};
-    if(quarterTurn){
-      result.pivotKey=pivot.key;
-      result.holdPort=joint?.target??previous?.holdPort;
-      if(result.holdPort&&Math.abs(norm(source.heading-result.holdPort.heading-180))<=M.JOIN_DEG){
-        result.source=source;result.target=result.holdPort;
-      }
+    const holdPort=joint?.target??previous?.holdPort;
+    const result={piece:turned,pivotKey:pivot.key,holdPort,alignment:pinned.horizontal||pinned.vertical?pinned:null};
+    if(holdPort&&Math.abs(norm(source.heading-holdPort.heading-180))<=M.JOIN_DEG){
+      result.source=source;result.target=holdPort;
     }
     return result;
   }
-  // Preserve an explicit quarter-turn on release, even at an incompatible socket.
+  // Keep the user's angle on release, even if it opens the joint.
   function holdTurn(turn,at,alt){
     if(!turn||!turn.at||alt)return false;
     const distance=Math.hypot(at.x-turn.at.x,at.y-turn.at.y);
-    if(turn.pivotKey)return distance<(turn.holdPort&&$('snap').checked?snapRadius():1e-7);
-    return turn.alignment&&distance<1e-7&&
-      ['horizontal','vertical'].every(axis=>!turn.alignment[axis]||$(axis+'Snap').checked);
+    return distance<(turn.holdPort&&$('snap').checked?snapRadius():1e-7);
   }
   function translateFromTurn(turn,pt){
     const {piece,at}=turn;
     return M.makePiece(piece.type,{...piece,x:piece.x+(pt.x-at.x),y:piece.y+(pt.y-at.y)});
-  }
-  function retainedJoint(raw,turn){
-    const joint=turn?.joint;
-    if(!joint)return null;
-    const key=joint.source?.key??'in',source=M.ports(raw).find(p=>p.key===key);
-    if(Math.hypot(source.x-joint.target.x,source.y-joint.target.y)>snapRadius())return null;
-    return {piece:M.connect(raw,key,joint.target),source,target:joint.target};
   }
   function previewAt(pt,alt=false,preferred=null){
     if(holdTurn(placementTurn,pt,alt))return placementTurn;
     const raw=placementTurn?translateFromTurn(placementTurn,pt):
       M.makePiece(tool,{...defaults[tool],id:'~preview',x:pt.x,y:pt.y,features:copiedFeatures??undefined});
     if(!alt&&$('snap').checked){
-      const pinned=retainedJoint(raw,placementTurn);if(pinned)return pinned;
       const target=preferred||nearPort(pt);
       if(target)return {piece:M.connect(raw,'in',target),target};
       const fitted=M.snapToPorts(raw,open(),snapRadius());
@@ -743,7 +727,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
         g.joint=g.turn.target?g.turn:null;portMark=g.turn.target??null;return;
       }
       const raw=g.turn?translateFromTurn(g.turn,at):{...g.initial,x:g.initial.x+at.x-g.at.x,y:g.initial.y+at.y-g.at.y};
-      const joint=!e.altKey&&$('snap').checked?(retainedJoint(raw,g.turn)??M.snapToPorts(raw,g.freePorts,snapRadius())):null;
+      const joint=!e.altKey&&$('snap').checked?M.snapToPorts(raw,g.freePorts,snapRadius()):null;
       g.joint=joint;
       g.alignment=joint?null:alignPiece(raw,e.altKey,g.alignment);
       g.preview=joint?.piece??g.alignment?.piece??M.makePiece(raw.type,raw);
@@ -1139,35 +1123,24 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       }
     }catch(err){notify(err.message,true);}
   });
-  function applyToolTurn(turn){
-    const piece=turn.piece;
-    if(turn.joint){
-      defaults[piece.type]={...defaults[tool],radius:piece.radius,angle:piece.angle};
-      tool=piece.type;
-      if(copiedFeatures)copiedFeatures=piece.features;
-    }else defaults[tool].heading=piece.heading;
-  }
-  function turnActiveSnap(angle,quarterTurn,repeat){
+  function turnActivePiece(angle){
     if(panKey)return false;
     if(gesture?.kind==='move'){
       const g=gesture;
       if(!g.preview)return false;
       const at=coords(g.lastPoint);
       const previous=holdTurn(g.turn,at,g.lastPoint.altKey)?g.turn:null;
-      const turn=turnAtSnap(g.preview,g.joint,g.alignment,at,angle,quarterTurn,previous);
-      if(!turn)return false;
-      if(repeat)return true;
+      const turn=turnAtSnap(g.preview,g.joint,g.alignment,at,angle,previous);
       g.turn={...turn,at};
       updateMove(g,g.lastPoint);draw();return true;
     }
     if(gesture&&gesture.kind!=='place')return false;
     if(kind(tool)&&ghost&&pointer){
       const previous=holdTurn(placementTurn,pointer,pointer.alt)?placementTurn:null;
-      const turn=turnAtSnap(ghost,ghostJoint,ghostAlignment,pointer,angle,quarterTurn,previous);
-      if(!turn)return false;
-      if(repeat)return true;
+      const turn=turnAtSnap(ghost,ghostJoint,ghostAlignment,pointer,angle,previous);
       placementTurn={...turn,at:pointer};
-      applyToolTurn(turn);refreshGhost();renderUI();draw();return true;
+      defaults[tool].heading=turn.piece.heading;
+      refreshGhost();renderUI();draw();return true;
     }
     if(gesture||paletteDrag||selectedFixture()||tool==='select'&&selection.length>1)return false;
     const current=selectedPiece();
@@ -1177,13 +1150,10 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     const source=joined.find(p=>p.key===(last?.anchorKey??'in'))??joined[0];
     const alignment=source?null:last?.alignment??alignPiece(current,false,null,1e-8);
     const turn=turnAtSnap(current,source?{source}:null,alignment,boardCursor?coords(boardCursor):current,
-      angle,quarterTurn,last?.anchorKey?{pivotKey:last.anchorKey}:null);
-    if(!turn)return false;
-    if(repeat)return true;
+      angle,last?.anchorKey?{pivotKey:last.anchorKey}:null);
     changeRoad(current,turn.piece);
-    lastPlacement={piece:turn.piece,alignment:turn.alignment,anchorKey:turn.pivotKey??source?.key};
-    if(kind(tool)){applyToolTurn(turn);renderUI();}
-    if(!quarterTurn&&joined.length===2)notify(`已绕${source.key==='in'?'入口':'出口'}翻向，另一端原接头已打开。Ctrl+Z 可撤销。`);
+    lastPlacement={piece:turn.piece,alignment:turn.alignment,anchorKey:turn.pivotKey};
+    if(kind(tool)){defaults[tool].heading=turn.piece.heading;renderUI();}
     return true;
   }
   window.addEventListener('keydown',e=>{
@@ -1192,22 +1162,17 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     if(key==='escape'&&!e.isComposing){e.preventDefault();cancelSelection();return;}
     if(editing||e.isComposing)return;
     if(!mod&&!e.altKey&&['q','e','r'].includes(key)){
-      const quarterTurn=key!=='r';
-      const angle=key==='e'||(key==='r'&&e.shiftKey)?-90:90;
-      if(quarterTurn&&e.repeat){e.preventDefault();return;}
+      const angle=key==='r'?(e.shiftKey?-15:15):(key==='e'?-90:90);
+      e.preventDefault();
+      if(e.repeat)return;
       try{
-        if(turnActiveSnap(angle,quarterTurn,e.repeat)){e.preventDefault();return;}
-        if(quarterTurn){
-          if(gesture||paletteDrag||panKey)return;
-          if(tool==='select'&&selection.length>1){
-            e.preventDefault();const bundle=M.selectionBundle(doc.pieces,selection);
-            commitGroup(M.rotateBundle(doc.pieces,bundle,angle),bundle.fixtures);
-          }else if(kind(tool)){
-            e.preventDefault();rotate(angle);
-          }
-          return;
-        }
-      }catch(err){e.preventDefault();notify(err.message,true);return;}
+        if(turnActivePiece(angle)||gesture||paletteDrag||panKey)return;
+        if(tool==='select'&&selection.length>1){
+          const bundle=M.selectionBundle(doc.pieces,selection);
+          commitGroup(M.rotateBundle(doc.pieces,bundle,angle),bundle.fixtures);
+        }else if(kind(tool))rotate(angle);
+      }catch(err){notify(err.message,true);}
+      return;
     }
     if(gesture||paletteDrag)return;
     if(mod&&key==='z'){e.preventDefault();if(e.shiftKey)redo();else undo();return;}
@@ -1215,8 +1180,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     if(mod&&key==='s'){e.preventDefault();$('saveDraft').click();return;}
     if(mod||e.altKey)return;
     if(key===' '){if(e.target.closest('button,summary,a,input[type=checkbox]'))return;e.preventDefault();panKey=true;ghost=null;draw();return;}
-    if(key==='r'){e.preventDefault();rotate(e.shiftKey?-15:15);}
-    else if(key==='v')setTool('select');else if(key==='h')setTool('pan');else if(key==='f')fit();
+    if(key==='v')setTool('select');else if(key==='h')setTool('pan');else if(key==='f')fit();
     else if((key==='delete'||key==='backspace')&&tool==='select'&&selectedPiece()){e.preventDefault();removeSelected();}
     else if(key.startsWith('arrow')&&tool==='select'&&selectedPiece()&&(selection.length>1||!selectedFixture())){
       const d=({arrowup:[0,1],arrowdown:[0,-1],arrowleft:[-1,0],arrowright:[1,0]})[key];if(!d)return;e.preventDefault();
