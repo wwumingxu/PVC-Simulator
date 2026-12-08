@@ -176,6 +176,42 @@ test('a selection moves or copies attached facilities and preserves order, param
   assert.deepEqual(pieces,saved);
 });
 
+test('group drag snaps a member port at an arbitrary angle without disturbing internal joints or tape',()=>{
+  const first=G.makePiece('straight',{id:'first',length:1});
+  const bend=G.connect(G.makePiece('curve-left',{id:'bend',angle:90,radius:.7}),'in',at(first,'out'));
+  const end=at(bend,'out');
+  const fixed=G.makePiece('straight',{id:'fixed',x:end.x+2,y:end.y+3,heading:157,length:2});
+  const pieces=[first,bend,fixed],zebra=attach(pieces,'zebra',{x:.4,y:0});
+  const saved=structuredClone(pieces);
+  const bundle=G.selectionBundle(pieces,[{pieceId:'first'},{pieceId:'bend'}]);
+  const sources=G.analyze(bundle.roads).openPorts,targets=G.ports(fixed),entry=at(fixed,'in');
+  const fit=G.fitBundleDrag(sources,targets,targets,1.97,3.02,end,{
+    snapDistance:.15,guideDistance:.04,horizontal:true,vertical:true
+  });
+  assert.equal(fit.pivot.pieceId,'bend');assert.equal(fit.pivot.key,'out');
+  assert.equal(fit.target.key,'in');approx(fit.angle,67);
+  const result=G.transformBundle(pieces,bundle,fit);
+  const tip=at(result.pieces[1],'out');
+  approx(tip.x,entry.x);approx(tip.y,entry.y);approx(angleDiff(tip.heading,entry.heading+180),0);
+  assert.deepEqual(result.pieces[0].features,[zebra]);assert.equal(result.pieces[2],fixed);
+  assert.deepEqual(G.analyze(result.pieces).connections.map(({a,b})=>[a.pieceId,b.pieceId]),[['first','bend'],['bend','fixed']]);
+  assert.deepEqual(pieces,saved);
+});
+
+test('group drag prioritizes the held end and aligns different members on each guide',()=>{
+  const a={pieceId:'a',key:'in',x:0,y:0,heading:0},b={...a,pieceId:'b',x:10,y:2};
+  const targets=[{...a,pieceId:'fixedA',x:2.01,y:3},{...b,pieceId:'fixedB',x:12.06,y:5}];
+  const pointer={x:12,y:5};
+  const joint=G.fitBundleDrag([a,b],targets,targets,2,3,pointer,{snapDistance:.1});
+  assert.equal(joint.pivot,b);assert.equal(joint.target,targets[1]);
+  const refs=[{...targets[0],x:-4,y:3.03},{...targets[1],x:12.02,y:9}];
+  const guides=G.fitBundleDrag([a,b],[],refs,2,3,pointer,{guideDistance:.05,horizontal:true,vertical:true});
+  approx(guides.dx,2.02);approx(guides.dy,3.03);
+  assert.equal(guides.alignment.horizontal.source.pieceId,'a');assert.equal(guides.alignment.vertical.source.pieceId,'b');
+  approx(guides.alignment.horizontal.source.y,refs[0].y);approx(guides.alignment.vertical.source.x,refs[1].x);
+  assert.deepEqual(G.fitBundleDrag([a,b],targets,refs,2,3,pointer,{snapDistance:0,guideDistance:0}),{dx:2,dy:3,angle:0});
+});
+
 test('a group quarter-turn is rigid, reversible and keeps the same attachment parameters',()=>{
   const pieces=G.example('oval'),road=pieces[0],bend=pieces[1];
   attach(pieces,'ramp',{x:1.8,y:0},{height:.1,angle:16,radius:.13,platform:.34});

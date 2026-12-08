@@ -275,6 +275,40 @@ var TrackPieces = (() => {
     return fit?{piece:fit.piece,...fit.horizontal}:null;
   }
 
+  // Test exposed ports at their dragged positions before transforming any road.
+  function fitBundleDrag(sources,openPorts,guidePorts,dx,dy,pointer,options) {
+    const {snapDistance,guideDistance,horizontal,vertical,previous}=options;
+    const moved=sources.map(p=>({...p,x:p.x+dx,y:p.y+dy}));
+    let joint=null;
+    if(snapDistance>0){
+      for(const [i,source] of moved.entries())for(const target of openPorts){
+        const gap=dist(source,target);
+        if(gap>snapDistance)continue;
+        // When several ends are in range, prefer the one the user is holding.
+        const local=dist(source,pointer)<=2*snapDistance;
+        const angle=norm(target.heading+180-source.heading);
+        const score=gap+Math.abs(angle)/180*snapDistance*.08;
+        if(!joint || (local&&!joint.local) || (local===joint.local&&score<joint.score))
+          joint={i,target,angle,local,score};
+      }
+    }
+    if(joint){
+      const pivot=sources[joint.i],target=joint.target;
+      return {pivot,angle:joint.angle,dx:target.x-pivot.x,dy:target.y-pivot.y,target};
+    }
+    const fit={dx,dy,angle:0};
+    if(!(guideDistance>0)||!(horizontal||vertical))return fit;
+    const h=horizontal&&findAxisGuide(pointer,moved,guidePorts,'y','x',guideDistance,previous?.horizontal);
+    const v=vertical&&findAxisGuide(pointer,moved,guidePorts,'x','y',guideDistance,previous?.vertical);
+    if(h||v){
+      const sx=v?.offset??0,sy=h?.offset??0;
+      const guide=m=>m?{source:{...m.source,x:m.source.x+sx,y:m.source.y+sy},target:m.target}:null;
+      fit.dx+=sx;fit.dy+=sy;
+      fit.alignment={horizontal:guide(h),vertical:guide(v)};
+    }
+    return fit;
+  }
+
   // Resize from the pose at pointer-down. Both the pointer and each candidate
   // port are projected onto the original tangent; never call connect() here,
   // since moving/rotating the entire piece would break the fixed joint.
@@ -871,16 +905,11 @@ var TrackPieces = (() => {
     return {pieces:result,selection:[...moved.map(p=>({pieceId:p.id})),...selectedFixtures]};
   }
 
-  function rotateBundle(pieces,{roads,fixtures},angle) {
-    const anchors=[...roads,...fixtures];
-    if (!anchors.length || !finite(angle)) throw Error('缺少可旋转的元件或有效角度。');
-    // The centroid of entrance/fixture positions stays fixed on every quarter turn.
-    const cx=anchors.reduce((sum,p)=>sum+p.x,0)/anchors.length;
-    const cy=anchors.reduce((sum,p)=>sum+p.y,0)/anchors.length;
+  function transformBundle(pieces,{roads,fixtures},{pivot={x:0,y:0},angle,dx,dy}) {
     const c=Math.cos(angle*RAD),s=Math.sin(angle*RAD);
     function turn(p) {
-      const dx=p.x-cx,dy=p.y-cy;
-      return {x:cx+dx*c-dy*s,y:cy+dx*s+dy*c,heading:norm(p.heading+angle)};
+      const x=p.x-pivot.x,y=p.y-pivot.y;
+      return {x:pivot.x+dx+x*c-y*s,y:pivot.y+dy+x*s+y*c,heading:norm(p.heading+angle)};
     }
     const roadIds=new Set(roads.map(p=>p.id));
     const loose=fixtures.map(f=>({pieceId:f.pieceId,featureId:f.feature.id}));
@@ -897,6 +926,14 @@ var TrackPieces = (() => {
     const problem=featureProblems(result)[0];
     if (problem) throw Error(problem);
     return {pieces:result,selection};
+  }
+
+  function rotateBundle(pieces,bundle,angle) {
+    const anchors=[...bundle.roads,...bundle.fixtures];
+    if (!anchors.length || !finite(angle)) throw Error('缺少可旋转的元件或有效角度。');
+    const x=anchors.reduce((sum,p)=>sum+p.x,0)/anchors.length;
+    const y=anchors.reduce((sum,p)=>sum+p.y,0)/anchors.length;
+    return transformBundle(pieces,bundle,{pivot:{x,y},angle,dx:0,dy:0});
   }
 
   // A closed route can be laid out from a moving end. No final closing chord.
@@ -927,7 +964,7 @@ var TrackPieces = (() => {
 
   return {ROAD_WIDTH,MAX_PIECES,MAX_LENGTH,JOIN_M,JOIN_DEG,catalog,makePiece,sample,lengthOf,tangent,geometry,ports,
     connect,flipCurve,snap,snapToPorts,alignAxes,alignHorizontal,stretchStraight,fitCurveToStraight,analyze,bounds,exportTrack,example,
-    selectionBundle,withoutSelection,translateBundle,rotateBundle,normalizeLaunch,
+    selectionBundle,withoutSelection,translateBundle,rotateBundle,fitBundleDrag,transformBundle,normalizeLaunch,
     featureDefaults,readFeature,placeFeature,featurePose,featureProblems,rampLength,ZEBRA,zebraHasApproach};
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TrackPieces;

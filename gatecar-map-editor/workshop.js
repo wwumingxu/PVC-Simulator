@@ -64,10 +64,23 @@
   function isLaunchMark(pieceId,featureId){
     return doc.launch?.mode==='zebra'&&doc.launch.pieceId===pieceId&&doc.launch.featureId===featureId;
   }
+  function currentBundle(){
+    const bundle=M.selectionBundle(doc.pieces,selection);
+    // Keep the first picked road as the group's heading reference through moves and copies.
+    const itemKey=(pieceId,featureId)=>JSON.stringify([pieceId,featureId??null]);
+    const order=new Map(selection.map((s,i)=>[itemKey(s.pieceId,s.featureId),i]));
+    const rank=(id,feature)=>order.get(itemKey(id,feature));
+    bundle.roads.sort((a,b)=>rank(a.id)-rank(b.id));
+    bundle.fixtures.sort((a,b)=>rank(a.pieceId,a.feature.id)-rank(b.pieceId,b.feature.id));
+    return bundle;
+  }
+  function groupLaunch(result,movedFixtures){
+    const index=movedFixtures.findIndex(f=>isLaunchMark(f.pieceId,f.feature.id));
+    return index>=0?{mode:'zebra',...result.selection.filter(item=>item.featureId)[index]}:doc.launch;
+  }
   function commitGroup(result,movedFixtures=[]){
     checkpoint();
-    const index=movedFixtures.findIndex(f=>isLaunchMark(f.pieceId,f.feature.id));
-    if(index>=0)doc.launch={mode:'zebra',...result.selection.filter(item=>item.featureId)[index]};
+    doc.launch=groupLaunch(result,movedFixtures);
     doc.pieces=result.pieces;setSelection(result.selection);
     tool='select';focusPort='';pointer=null;pasteFixture=copiedFeatures=null;remember();
   }
@@ -163,7 +176,7 @@
   // Moving the placement preview must not rebuild a large, otherwise unchanged layout.
   let roadStamp=[],portStamp=[],handleStamp=[],fixtureStamp=[];
   const same=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
-  function drawRoads(pieces,u,guides,active,moved){
+  function drawRoads(pieces,u,guides,active,moved,start){
     const rs=frag(),fills=frag(),lines=frag(),hits=frag();
     const paths=pieces.map(p=>[p,shape(p)]);
     const picked=new Set(active?.filter(item=>!item.featureId).map(item=>item.pieceId));
@@ -176,7 +189,6 @@
       const dx=-Math.sin(a.heading*rad)*.202,dy=Math.cos(a.heading*rad)*.202;
       rs.append(stroke(`M${a.x-dx} ${-a.y+dy}l${2*dx} ${-2*dy}`,'#adbebb',Math.max(.007,.67*u),{'pointer-events':'none'}));
     }
-    const start=analysis.zebraStart??pieces[0];
     if(start){
       const transform=`translate(${start.x} ${-start.y}) rotate(${-start.heading})`;
       const onTape=doc.launch?.mode==='zebra';
@@ -279,30 +291,28 @@
     const stretch=gesture?.kind==='stretch'?gesture:null;
     const moved=(stretch||gesture?.kind==='move')&&gesture.moved?gesture.preview:null;
     const group=gesture?.kind==='group'&&gesture.moved?gesture:null;
-    const guides=$('guides').checked,selectedVisible=tool==='select',active=selectedVisible?selection:null;
+    const displayed=group?.result?.pieces??doc.pieces;
+    const guides=$('guides').checked,selectedVisible=tool==='select',active=selectedVisible?(group?.result?.selection??selection):null;
     board.dataset.mode=tool;
-    const nextRoad=[doc.pieces,analysis,moved,u,guides,active,group?.dx,group?.dy];
+    const nextRoad=[displayed,analysis,moved,u,guides,active,!!group];
     if(!same(nextRoad,roadStamp)){
       roadStamp=nextRoad;
-      const roads=group?doc.pieces.map(p=>group.roadIds.has(p.id)?{...p,x:p.x+group.dx,y:p.y+group.dy}:p):
-        moved?doc.pieces.map(p=>p.id===moved.id?moved:p):doc.pieces;
-      drawRoads(roads,u,guides,active,moved||group);
+      const roads=moved?displayed.map(p=>p.id===moved.id?moved:p):displayed;
+      const tapeStart=group?.result&&group.hasStartTape?
+        M.analyze(roads,groupLaunch(group.result,group.bundle.fixtures)).zebraStart:analysis.zebraStart;
+      drawRoads(roads,u,guides,active,moved||group,tapeStart??roads[0]);
     }
     const movingFixture=gesture?.kind==='fixtureMove'&&gesture.moved&&fixturePreview;
-    const nextFixtures=[doc.pieces,moved,active,group?.dx,group?.dy,!!movingFixture];
+    const nextFixtures=[displayed,moved,active,!!movingFixture];
     if(!same(fixtureStamp,nextFixtures)){
       fixtureStamp=nextFixtures;
       const layer=frag();
-      for(const original of doc.pieces){
+      for(const original of displayed){
         const host=moved?.id===original.id?moved:original;
         for(const f of host.features||[]){
           const picked=active?.some(item=>item.pieceId===host.id&&item.featureId===f.id);
           if(picked&&movingFixture)continue;
-          const symbol=F.symbol(host,f,el,picked);
-          if(group&&(picked||group.roadIds.has(host.id))){
-            const wrapper=el('g',{transform:`translate(${group.dx} ${-group.dy})`});
-            wrapper.append(symbol);layer.append(wrapper);
-          }else layer.append(symbol);
+          layer.append(F.symbol(host,f,el,picked));
         }
       }
       appendFragment('featuresLayer',layer);
@@ -314,7 +324,7 @@
       const d=shape(ghost);preview.append(stroke(d,'#76dab1',.47,{opacity:'.88'}),stroke(d,'#4d9789',.405,{opacity:'.82'}),stroke(d,'#c1ffe4',.018,{'stroke-dasharray':'.07 .048'}));
       const p=M.ports(ghost)[0];preview.append(el('circle',{cx:p.x,cy:-p.y,r:4*u,fill:'#fbc56e'}));
     }
-    const alignment=group?group.alignment:moved?gesture.alignment:ghost&&ghostAlignment;
+    const alignment=group?(group.result&&group.fit.alignment):moved?gesture.alignment:ghost&&ghostAlignment;
     if(alignment?.horizontal)drawAlignmentGuide(preview,'horizontal',alignment.horizontal,u);
     if(alignment?.vertical)drawAlignmentGuide(preview,'vertical',alignment.vertical,u);
     if(fixturePreview){
@@ -439,9 +449,29 @@
   }
   function properties(){
     if(tool==='select'&&selection.length>1){
-      const clickHint=$('multiSelect').checked?'点击元件可增减选择。':'按住 Ctrl 或 Shift 点击可增减选择。';
-      $('properties').innerHTML=`<div class="intro-card"><strong id="propertyTitle">已选 ${selection.length} 项</strong><p>拖动任一选中项可整组移动。${clickHint}</p></div><div class="property-buttons"><button id="duplicate">${icon('copy')}复制一组</button><button class="danger" id="delete">${icon('trash')}删除所选</button></div>`;
-      $('duplicate').onclick=()=>{try{pasteGroup(M.selectionBundle(doc.pieces,selection),null,null);}catch(err){notify(err.message,true);}};
+      const bundle=currentBundle(),road=bundle.roads[0],reference=road??bundle.fixtures[0];
+      const host=road??doc.pieces.find(p=>p.id===reference.pieceId);
+      const type=M.catalog[host.type].label;
+      const basis=`第 ${doc.pieces.indexOf(host)+1} 块${type}`+(road?'的入口':`上的${F.names[reference.feature.kind]}`);
+      $('properties').innerHTML=`<div class="selected-lead"><div id="propertyTitle"><small>已选 ${selection.length} 项</small><strong>组合元件</strong></div></div>
+        <div class="property-form"><label class="property-row" for="groupHeading"><span>组合角度</span><span class="field-unit"><input id="groupHeading" type="number" step="any" required value="${num(reference.heading)}" aria-describedby="groupHeadingHint"><small>°</small></span></label>
+        <p class="property-tip" id="groupHeadingHint">以${basis}为准。0° 向右，逆时针为正。</p></div>
+        <div class="property-buttons"><button id="duplicate">${icon('copy')}复制一组</button><button class="danger" id="delete">${icon('trash')}删除所选</button></div>`;
+      const field=$('groupHeading');
+      field.onblur=()=>{
+        if(!field.isConnected||field.value===field.defaultValue)return;
+        const value=field.valueAsNumber;
+        field.value=field.defaultValue;
+        if(!Number.isFinite(value)){notify('请输入有效的组合角度。',true);return;}
+        const delta=norm(value-reference.heading);
+        if(Math.abs(delta)<1e-9)return;
+        try{commitGroup(M.rotateBundle(doc.pieces,bundle,delta),bundle.fixtures);}
+        catch(err){notify(err.message,true);}
+      };
+      field.onkeydown=e=>{
+        if(e.key==='Enter'&&!e.isComposing){e.preventDefault();field.blur();}
+      };
+      $('duplicate').onclick=()=>{try{pasteGroup(bundle,null,null);}catch(err){notify(err.message,true);}};
       $('delete').onclick=removeSelected;return;
     }
     const holder=$('properties'),fixture=isFixture(tool)?{...fixtureSettings(),kind:tool}:tool==='select'&&selectedFixture();
@@ -742,24 +772,16 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     g.moved ||= Math.hypot(e.clientX-g.screen[0],e.clientY-g.screen[1])>3;
     if(!g.moved)return;
     g.lastPoint={clientX:e.clientX,clientY:e.clientY,altKey:e.altKey};
-    const point=coords(e);g.dx=point.x-g.at.x;g.dy=point.y-g.at.y;
-    portMark=null;g.alignment=null;
-    if(e.altKey||!g.sources.length)return;
-    if($('snap').checked){
-      let nearest=snapRadius(),hit;
-      for(const s of g.sources)for(const t of g.freePorts){
-        if(Math.abs(norm(s.heading-t.heading-180))>M.JOIN_DEG)continue;
-        const dx=t.x-s.x,dy=t.y-s.y,d=Math.hypot(dx-g.dx,dy-g.dy);
-        if(d<nearest){nearest=d;hit={dx,dy,t};}
-      }
-      if(hit){g.dx=hit.dx;g.dy=hit.dy;portMark=hit.t;return;}
-    }
-    if(g.anchor){
-      const raw={...g.anchor,x:g.anchor.x+g.dx,y:g.anchor.y+g.dy};
-      const axes={horizontal:$('horizontalSnap').checked,vertical:$('verticalSnap').checked};
-      g.alignment=M.alignAxes(raw,g.freePorts,axes,Math.min(.10,7*metre()));
-      if(g.alignment){g.dx=g.alignment.piece.x-g.anchor.x;g.dy=g.alignment.piece.y-g.anchor.y;}
-    }
+    const point=coords(e),dx=point.x-g.at.x,dy=point.y-g.at.y;
+    g.fit=M.fitBundleDrag(g.sources,g.freePorts,g.guidePorts,dx,dy,point,{
+      snapDistance:!e.altKey&&$('snap').checked?snapRadius():0,
+      guideDistance:e.altKey?0:Math.min(.10,7*metre()),
+      horizontal:$('horizontalSnap').checked,vertical:$('verticalSnap').checked,previous:g.fit?.alignment
+    });
+    try{
+      g.result=g.fit.target||g.fit.alignment?M.transformBundle(doc.pieces,g.bundle,g.fit):M.translateBundle(doc.pieces,g.bundle,dx,dy);
+      portMark=g.fit.target??null;g.problem='';
+    }catch(error){g.result=null;portMark=null;g.problem=error.message;}
   }
   function finishGesture(e,cancel=false){
     const g=gesture;if(!g||g.id!==e.pointerId)return;
@@ -769,9 +791,9 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     gesture=null;
     if(board.hasPointerCapture(e.pointerId))board.releasePointerCapture(e.pointerId);
     if(!cancel&&g.kind==='group'){
-      if(g.moved&&Math.hypot(g.dx,g.dy)>1e-7){
-        try{commitGroup(M.translateBundle(doc.pieces,g.bundle,g.dx,g.dy),g.bundle.fixtures);}
-        catch(error){notify(error.message,true);}
+      if(g.problem)notify(g.problem,true);
+      else if(g.result&&(Math.hypot(g.fit.dx,g.fit.dy)>1e-7||Math.abs(g.fit.angle)>1e-7)){
+        commitGroup(g.result,g.bundle.fixtures);
       }else if(!g.moved){
         if(g.removeOnClick)toggleSelection(g.hitId,g.hitFeature);
         else if(!g.additive){selectOnly(g.hitId,g.hitFeature);focusPort='';lastHint='';}
@@ -827,11 +849,13 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     if(!pan&&additive&&!hitId)return;
     if(!pan&&tool==='select'&&(additive||(selection.length>1&&included))){
       if(additive&&!included){toggleSelection(hitId,hitFeature);renderUI();}
-      const bundle=M.selectionBundle(doc.pieces,selection),roadIds=new Set(bundle.roads.map(p=>p.id));
+      const bundle=currentBundle(),roadIds=new Set(bundle.roads.map(p=>p.id));
+      const rest=M.analyze(doc.pieces.filter(p=>!roadIds.has(p.id)));
+      const hasStartTape=doc.launch?.mode!=='road'&&doc.pieces.some(p=>p.features?.some(f=>f.kind==='zebra'));
       // Delay deselecting a member until release, so dragging it moves the entire selection.
-      gesture={kind:'group',id:e.pointerId,bundle,roadIds,hitId,hitFeature,additive,removeOnClick:additive&&included,
-        anchor:bundle.roads.find(p=>p.id===hitId),at:pt,screen:[e.clientX,e.clientY],dx:0,dy:0,moved:false,
-        sources:M.analyze(bundle.roads).openPorts,freePorts:M.analyze(doc.pieces.filter(p=>!roadIds.has(p.id))).openPorts};
+      gesture={kind:'group',id:e.pointerId,bundle,hitId,hitFeature,additive,hasStartTape,removeOnClick:additive&&included,
+        at:pt,screen:[e.clientX,e.clientY],moved:false,sources:M.analyze(bundle.roads).openPorts,
+        freePorts:rest.openPorts,guidePorts:[...rest.openPorts,...rest.connections.flatMap(({a,b})=>[a,b])]};
     }else if(!pan&&isFixture(tool)){
       gesture={kind:'fixturePlace',id:e.pointerId};setPointer(e);
     }else if(!pan&&kind(tool)){
@@ -912,7 +936,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     }
     if(gesture)finishGesture({pointerId:gesture.id},true);
     if(paletteDrag){const g=paletteDrag;stopPalette({pointerId:g.id},true);draggedButton=g.button;}
-    if(field?.matches('#properties input[id^="feature-"]'))field.value=field.defaultValue;
+    if(field?.matches('#groupHeading, #properties input[id^="feature-"]'))field.value=field.defaultValue;
     menusOff();setSelection([]);focusPort='';panKey=false;setTool('select');
     board.focus({preventScroll:true});
   }
@@ -1050,7 +1074,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     const fixture=selectedFixture(),piece=selectedPiece();
     if(!piece)return;
     const group=selection.length>1;
-    const data=group?{group:M.selectionBundle(doc.pieces,selection)}:fixture?{fixture}:{piece};
+    const data=group?{group:currentBundle()}:fixture?{fixture}:{piece};
     e.clipboardData.setData('text/plain',clipboardHeader+JSON.stringify(data));
     e.preventDefault();
     notify('已复制'+(group?` ${selection.length} 项`:fixture?F.names[fixture.kind]:M.catalog[piece.type].label)+'，按 Ctrl+V 粘贴。');
@@ -1182,7 +1206,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       try{
         if(turnActivePiece(angle,key==='r'&&!e.shiftKey)||gesture||paletteDrag||panKey)return;
         if(tool==='select'&&selection.length>1){
-          const bundle=M.selectionBundle(doc.pieces,selection);
+          const bundle=currentBundle();
           commitGroup(M.rotateBundle(doc.pieces,bundle,angle),bundle.fixtures);
         }else if(kind(tool))rotate(angle);
       }catch(err){notify(err.message,true);}
@@ -1201,7 +1225,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       const p=selectedPiece(),step=e.shiftKey?.25:.05,dx=d[0]*step,dy=d[1]*step;
       try{
         if(selection.length>1){
-          const bundle=M.selectionBundle(doc.pieces,selection);
+          const bundle=currentBundle();
           commitGroup(M.translateBundle(doc.pieces,bundle,dx,dy),bundle.fixtures);
         }else changeRoad(p,M.makePiece(p.type,{...p,x:p.x+dx,y:p.y+dy}));
       }catch(err){notify(err.message,true);}
