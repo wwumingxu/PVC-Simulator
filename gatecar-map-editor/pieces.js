@@ -76,6 +76,9 @@ var TrackPieces = (() => {
       if (!finite(n) || n < min || n > max) throw Error(`${label}${fields[k]}须在 ${min}–${max} ${k === 'angle' ? '°' : 'm'} 之间`);
       o[k] = n;
     }
+    // Only a reverse attachment needs an explicit hint. Older projects use
+    // the entrance if both ends are joined and have no recorded pivot.
+    if (type.startsWith('curve-') && options.shapeAnchor==='out') o.shapeAnchor='out';
     if(type==='cross-ring'){
       o.side=options.side===undefined?defaults.side:options.side;
       if(o.side!=='left'&&o.side!=='right')throw Error('十字圆环绕行方向无效');
@@ -162,14 +165,14 @@ var TrackPieces = (() => {
     const placed = get();
     result.x += target.x-placed.x;
     result.y += target.y-placed.y;
-    return makePiece(result.type,result);
+    return makePiece(result.type,{...result,shapeAnchor:key});
   }
 
   // Mirror the arc and its fixtures in the tangent through the pinned port.
   function flipCurve(piece,anchorKey='in') {
     if (piece?.type!=='curve-left' && piece?.type!=='curve-right') throw Error('请选择普通左弯或右弯。');
     if (anchorKey!=='in' && anchorKey!=='out') throw Error('请选择弯道的入口或出口。');
-    const mirrored=makePiece(piece.type==='curve-left'?'curve-right':'curve-left',piece);
+    const mirrored=makePiece(piece.type==='curve-left'?'curve-right':'curve-left',{...piece,shapeAnchor:anchorKey});
     for (const fixture of mirrored.features||[]) if (fixture.kind==='brick') fixture.offset=-fixture.offset;
     if (anchorKey==='in') return mirrored;
     const anchor=ports(piece).find(p=>p.key===anchorKey);
@@ -230,6 +233,56 @@ var TrackPieces = (() => {
     if (!(maxDistance>0)) return null;
     const all = others.filter(p=>String(p.id)!==String(piece.id)).flatMap(ports);
     return snapToPorts(piece,matches(all).openPorts,maxDistance);
+  }
+
+  // Editing a bend changes its free end's position and tangent. Carry the
+  // attached branch by the same rigid motion, keeping the pinned side still.
+  function reshapeCurve(pieces,pieceId,changes,preferredKey) {
+    const original=pieces.find(p=>String(p.id)===String(pieceId));
+    if (!original?.type.startsWith('curve-')) throw Error('请选择普通弯道。');
+    let curve=makePiece(original.type,{...original,
+      angle:own(changes,'angle')?changes.angle:original.angle,
+      radius:own(changes,'radius')?changes.radius:original.radius});
+    const before=matches(pieces.flatMap(ports));
+    const joined=ports(original).filter(p=>before.partners.has(pairId(p)));
+    const anchor=joined.find(p=>p.key===(preferredKey??original.shapeAnchor??'in'))??joined[0];
+    const anchorKey=anchor?.key??null;
+    if (curve.angle===original.angle && curve.radius===original.radius)
+      return {pieces,curve:original,anchorKey};
+    if (anchor) curve=connect(curve,anchor.key,before.partners.get(pairId(anchor)));
+    let next=pieces.map(p=>p===original?curve:p);
+    const free=joined.find(p=>p!==anchor);
+    if (free) {
+      const fixedId=before.partners.get(pairId(anchor)).pieceId;
+      const movingId=before.partners.get(pairId(free)).pieceId;
+      const neighbors=new Map();
+      for (const {a,b} of before.connections) {
+        if (a.pieceId===curve.id || b.pieceId===curve.id) continue;
+        if (!neighbors.has(a.pieceId)) neighbors.set(a.pieceId,[]);
+        if (!neighbors.has(b.pieceId)) neighbors.set(b.pieceId,[]);
+        neighbors.get(a.pieceId).push(b.pieceId);
+        neighbors.get(b.pieceId).push(a.pieceId);
+      }
+      const moving=new Set([movingId]);
+      for (const id of moving) {
+        if (id===fixedId) throw Error('弯道两端通过其他元件构成闭环。请先断开一个接头，再调整弯道。');
+        for (const neighbor of neighbors.get(id)??[]) moving.add(neighbor);
+      }
+      const tip=ports(curve).find(p=>p.key===free.key);
+      const branch={roads:next.filter(p=>moving.has(String(p.id))),fixtures:[]};
+      next=transformBundle(next,branch,{pivot:free,dx:tip.x-free.x,dy:tip.y-free.y,
+        angle:norm(tip.heading-free.heading)}).pieces;
+    } else {
+      const problem=featureProblems(next)[0];
+      if (problem) throw Error(problem);
+    }
+    const after=matches(next.flatMap(ports));
+    for (const {a,b} of before.connections) {
+      const partner=after.partners.get(pairId(a));
+      if (!partner || pairId(partner)!==pairId(b))
+        throw Error('调整后有接口重叠，无法保留原有连接。请先移开重叠的元件。');
+    }
+    return {pieces:next,curve,anchorKey};
   }
 
   // Both guides use the pointer's unadjusted position. Retain each guide
@@ -905,7 +958,7 @@ var TrackPieces = (() => {
     return {pieces:result,selection:[...moved.map(p=>({pieceId:p.id})),...selectedFixtures]};
   }
 
-  function transformBundle(pieces,{roads,fixtures},{pivot={x:0,y:0},angle,dx,dy}) {
+  function transformBundle(pieces,{roads,fixtures},{pivot={x:0,y:0},angle,dx,dy,target}) {
     const c=Math.cos(angle*RAD),s=Math.sin(angle*RAD);
     function turn(p) {
       const x=p.x-pivot.x,y=p.y-pivot.y;
@@ -913,7 +966,12 @@ var TrackPieces = (() => {
     }
     const roadIds=new Set(roads.map(p=>p.id));
     const loose=fixtures.map(f=>({pieceId:f.pieceId,featureId:f.feature.id}));
-    let result=withoutSelection(pieces,loose).map(p=>roadIds.has(p.id)?makePiece(p.type,{...p,...turn(p)}):p);
+    let result=withoutSelection(pieces,loose).map(p=>{
+      if (!roadIds.has(p.id)) return p;
+      const pose=turn(p);
+      if (target && p.id===pivot.pieceId) pose.shapeAnchor=pivot.key;
+      return makePiece(p.type,{...p,...pose});
+    });
     const selection=roads.map(p=>({pieceId:p.id}));
     const layout=fixtures.length?featureLayout(result):null;
     for (const item of fixtures) {
@@ -963,7 +1021,7 @@ var TrackPieces = (() => {
   }
 
   return {ROAD_WIDTH,MAX_PIECES,MAX_LENGTH,JOIN_M,JOIN_DEG,catalog,makePiece,sample,lengthOf,tangent,geometry,ports,
-    connect,flipCurve,snap,snapToPorts,alignAxes,alignHorizontal,stretchStraight,fitCurveToStraight,analyze,bounds,exportTrack,example,
+    connect,flipCurve,snap,snapToPorts,alignAxes,alignHorizontal,stretchStraight,reshapeCurve,fitCurveToStraight,analyze,bounds,exportTrack,example,
     selectionBundle,withoutSelection,translateBundle,rotateBundle,fitBundleDrag,transformBundle,normalizeLaunch,
     featureDefaults,readFeature,placeFeature,featurePose,featureProblems,rampLength,ZEBRA,zebraHasApproach};
 })();

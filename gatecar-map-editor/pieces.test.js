@@ -46,6 +46,76 @@ test('flipping a curve mirrors the road and its brick around the pinned port tan
   }
 });
 
+test('resizing either hand of bend keeps whichever end is joined, including an exit-to-exit join',()=>{
+  const fixed=G.makePiece('curve-right',{id:'fixed',x:4,y:-1,heading:37,angle:52});
+  for(const type of ['curve-left','curve-right'])for(const key of ['in','out'])for(const targetKey of ['in','out']){
+    const bend=G.connect(G.makePiece(type,{id:'bend',angle:73,radius:1.05}),key,at(fixed,targetKey));
+    const original=[bend,fixed], snapshot=structuredClone(original);
+    const opposite=key==='in'?'out':'in', pinned=at(bend,key);
+    let pieces=original;
+    for(const changes of [{angle:121.25},{radius:.85},{angle:58}]){
+      const result=G.reshapeCurve(pieces,'bend',changes,opposite);
+      assert.equal(result.anchorKey,key);
+      const tip=at(result.curve,key);
+      approx(tip.x,pinned.x);approx(tip.y,pinned.y);approx(angleDiff(tip.heading,pinned.heading),0);
+      assert.equal(G.analyze(result.pieces).connections.length,1);
+      assert.deepEqual(result.pieces[1],fixed);
+      for(const [k,v] of Object.entries(changes))approx(result.curve[k],v);
+      pieces=result.pieces;
+    }
+    assert.deepEqual(original,snapshot);
+  }
+});
+
+test('an edit in an open chain carries all branches on the moving side and their markings',()=>{
+  const bend=G.makePiece('curve-right',{id:'bend',heading:150,angle:60});
+  for(const anchor of ['in','out']){
+    const other=anchor==='in'?'out':'in';
+    const fixed=G.connect(G.makePiece('straight',{id:'fixed'}),'out',at(bend,anchor));
+    const cross=G.connect(G.makePiece('cross',{id:'cross'}),'in',at(bend,other));
+    const marking={id:'start',kind:'zebra',part:0,along:.6};
+    const straight=G.connect(G.makePiece('straight',{id:'straight',length:1.6,features:[marking]}),'in',at(cross,'out'));
+    const branch=G.connect(G.makePiece('curve-left',{id:'branch',angle:43}),'out',at(cross,'side-in'));
+    const isolated=G.makePiece('straight',{id:'isolated',x:10,y:-7});
+    const pieces=[isolated,branch,fixed,straight,cross,bend],snapshot=structuredClone(pieces);
+    const {pieces:after,curve,anchorKey}=G.reshapeCurve(pieces,bend.id,{angle:103},anchor);
+    assert.equal(anchorKey,anchor);assert.deepEqual(pieces,snapshot);
+    assert.deepEqual(after.map(p=>p.id),pieces.map(p=>p.id));
+    assert.deepEqual(after[0],isolated);assert.deepEqual(after[2],fixed);
+    approx(at(curve,anchor).x,at(bend,anchor).x);approx(at(curve,anchor).y,at(bend,anchor).y);
+    const joints=items=>G.analyze(items).connections.map(({a,b})=>[a.pieceId+'/'+a.key,b.pieceId+'/'+b.key].sort().join(' ')).sort();
+    assert.equal(joints(pieces).length,4);assert.deepEqual(joints(after),joints(pieces));
+    assert.deepEqual(after[3].features,straight.features);
+    assert.ok(Math.abs(angleDiff(after[3].heading,straight.heading))>40);
+  }
+});
+
+test('reopening an outlet-first build remembers the fixed side and legacy double-ended bends default to the inlet',()=>{
+  const base=G.makePiece('curve-right',{id:'base',angle:51,heading:27});
+  const bend=G.connect(G.makePiece('curve-left',{id:'bend',angle:70}),'out',at(base,'in'));
+  const tail=G.connect(G.makePiece('straight',{id:'tail',length:1.6}),'in',at(bend,'in'));
+  const saved=JSON.stringify([base,bend,tail]);
+  for(const legacy of [false,true]){
+    const restored=JSON.parse(saved).map(p=>G.makePiece(p.type,p));
+    if(legacy)delete restored[1].shapeAnchor;
+    const result=G.reshapeCurve(restored,'bend',{angle:105});
+    assert.equal(result.anchorKey,legacy?'in':'out');
+    const fixedIndex=legacy?2:0;
+    assert.deepEqual(result.pieces[fixedIndex],restored[fixedIndex]);
+    assert.equal(G.analyze(result.pieces).connections.length,2);
+  }
+});
+
+test('a closed cycle rejects an incompatible bend edit while an independent bend remains editable',()=>{
+  const loop=G.example('oval'),snapshot=structuredClone(loop);
+  assert.throws(()=>G.reshapeCurve(loop,loop[1].id,{angle:120},'out'),/闭环/);
+  assert.deepEqual(loop,snapshot);assert.equal(G.analyze(loop).closed,true);
+  const free=G.makePiece('curve-right',{id:'free',x:12,y:-4,heading:-71,angle:105});
+  const result=G.reshapeCurve([...loop,free],'free',{angle:67});
+  assert.equal(result.anchorKey,null);assert.deepEqual(result.pieces.slice(0,loop.length),loop);
+  approx(result.curve.x,free.x);approx(result.curve.y,free.y);approx(result.curve.heading,free.heading);
+});
+
 test('flipping defaults to the entrance and accepts only ordinary bends and their ports',()=>{
   const piece=G.makePiece('curve-left',{radius:.7,angle:55});
   assert.deepEqual(G.flipCurve(piece),G.flipCurve(piece,'in'));
@@ -195,6 +265,11 @@ test('group drag snaps a member port at an arbitrary angle without disturbing in
   approx(tip.x,entry.x);approx(tip.y,entry.y);approx(angleDiff(tip.heading,entry.heading+180),0);
   assert.deepEqual(result.pieces[0].features,[zebra]);assert.equal(result.pieces[2],fixed);
   assert.deepEqual(G.analyze(result.pieces).connections.map(({a,b})=>[a.pieceId,b.pieceId]),[['first','bend'],['bend','fixed']]);
+  const edit=G.reshapeCurve(result.pieces,bend.id,{angle:115});
+  assert.equal(edit.anchorKey,'out');
+  assert.deepEqual(edit.pieces[2],fixed);
+  assert.deepEqual(edit.pieces[0].features,[zebra]);
+  assert.equal(G.analyze(edit.pieces).connections.length,2);
   assert.deepEqual(pieces,saved);
 });
 

@@ -599,6 +599,12 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       const q=M.makePiece(p.type,{...p,[k]:v});
       if(p[k]===q[k]){properties();return;}
       if(placing){defaults[tool][k]=q[k];placementTurn=null;refreshGhost();renderUI();draw();}
+      else if(p.type.startsWith('curve-')&&(k==='angle'||k==='radius')){
+        const last=lastPlacement?.piece===p?lastPlacement:null;
+        const result=M.reshapeCurve(doc.pieces,p.id,{[k]:v},last?.anchorKey);
+        checkpoint();doc.pieces=result.pieces;remember();
+        if(result.anchorKey)lastPlacement={piece:result.curve,anchorKey:result.anchorKey};
+      }
       else changeRoad(p,q);
     }catch(e){notify(e.message,true);properties();}
   }
