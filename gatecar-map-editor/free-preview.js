@@ -1,5 +1,5 @@
 import {mountPreviewPanel} from './preview-panel.js?v=1';
-import {createPreviewScene} from './preview-scene.js?v=1';
+import {createPreviewScene} from './preview-scene.js?v=2';
 import {courseLabel} from '/course-labels.js';
 
 const $=id=>document.getElementById(id),dialog=$('freePreview');
@@ -163,7 +163,7 @@ async function initialize(s){
 function selectCourse(course){
   finish();
   const doc=library.doc;
-  const first=doc.pieces[0],home=first?[first.x,first.y,first.heading]:[0,0,0];
+  const start=library.draftStart,home=start?[start.x,start.y,start.heading]:[0,0,0];
   const s={id:crypto.randomUUID(),map:course?null:previewMap(doc.pieces),course,home:course?null:home,pose:[...home],height:0,pitch:0,
     needMap:true,dirty:false,loading:false,ready:false,released:false,timer:0,sent:0};
   current=s;$('previewOpenCourse').hidden=!course;dialog.querySelector('.pv-controls').inert=true;
@@ -210,9 +210,9 @@ async function loadLibrary(session){
     }
   }
 }
-export function openPreview(doc,visit,draftPng){
+export function openPreview(doc,visit,draftPng,draftStart){
   if(dialog.open)return;
-  library={doc,visit,draftPng};
+  library={doc,visit,draftPng,draftStart};
   const picker=$('previewCourse');
   picker.replaceChildren(new Option('当前草稿 · '+doc.name,''));
   picker.onchange=()=>{

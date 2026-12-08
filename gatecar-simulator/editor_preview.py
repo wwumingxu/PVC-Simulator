@@ -50,6 +50,10 @@ class DraftSurface:
                 raise ValueError('预览设施位置超出所在的路段')
             if brick is not None:
                 self.bricks.append(brick)
+            elif item['kind']=='zebra':
+                half=feature['length']/2
+                if p['kind']!='line' or p['element']!='直道' or not half-1e-6<=item['along']<=length-half+1e-6:
+                    raise ValueError('预览斑马线须完整放在同一段直道内')
             elif p['kind']!='line' or feature['length']>length+1e-6:
                 raise ValueError('预览坡道须放在能容纳它的直道上')
             self.features.append(feature)

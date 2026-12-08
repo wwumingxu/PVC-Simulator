@@ -97,6 +97,8 @@ class Course:
             if f['kind']=='obstacle':
                 delta=p-np.array(f['centre']);visible&=~((abs(delta[...,0])<f['length']/2)&(abs(delta[...,1])<f['width']/2))
         return visible
+    def locate_start(self,xy):
+        return self.locate(xy)
     def locate(self,xy,progress=None):
         p=np.asarray(xy)
         if self.kind=='gate_only':

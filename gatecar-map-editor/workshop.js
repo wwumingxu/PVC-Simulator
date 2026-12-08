@@ -5,16 +5,16 @@
   const NS = 'http://www.w3.org/2000/svg';
   const clone = x => JSON.parse(JSON.stringify(x));
   const rad = Math.PI / 180, num = n => +n.toFixed(6), norm = a => ((a + 180) % 360 + 360) % 360 - 180;
-  const groups = [['基础路段',['straight','curve-left','curve-right']],['赛道元素',['ring-left','ring-right','figure8','cross','cross-ring']],['路面设施',['ramp','brick']]];
+  const groups = [['基础路段',['straight','curve-left','curve-right']],['赛道元素',['ring-left','ring-right','figure8','cross','cross-ring']],['路面设施',['ramp','brick','zebra']]];
   const tips = {
     straight:'选中直道后，拖两端的黄色双箭头可伸缩。另一端固定，直道方向不变。',
-    'curve-left':'从入口向左转。吸附时按 R 切换到右弯，保留半径和转角。',
-    'curve-right':'从入口向右转。吸附时按 R 切换到左弯，保留半径和转角。',
+    'curve-left':'从入口向左转。对齐参考线时按 R 绕对齐端点转 90°；接到接口时按 R 换为右弯。',
+    'curve-right':'从入口向右转。对齐参考线时按 R 绕对齐端点转 90°；接到接口时按 R 换为左弯。',
     'ring-left':'沿直道进入，在左侧绕一整圈后直行驶出。',
     'ring-right':'沿直道进入，在右侧绕一整圈后直行驶出。',
-    figure8:'同一处先绕车身左环，再绕右环。每张地图限一处。',
+    figure8:'每处按行车方向先绕左环，再绕右环。可在同一张地图上重复放置。',
     cross:'四个接口分属两条直道；车辆只能穿过正对的出口。',
-    'cross-ring':'先直穿十字，沿外侧圆弧绕行 270°，再从垂直方向直穿原路口。路口外直道按路口边缘到接口的距离计算。'
+    'cross-ring':'先直穿十字，沿外侧圆弧绕行 270°，再从垂直方向直穿原路口。「路口外直道」设为 0 m 时，两个接口都在路口边缘。'
   };
   const glyphs = {
     straight:'M5 17H51','curve-left':'M8 26H18A18 18 0 0 0 36 8V3','curve-right':'M8 8H18A18 18 0 0 1 36 26V31',
@@ -32,7 +32,7 @@
   function clean(input) {
     if (!input || typeof input !== 'object') throw Error('文件内容无效。');
     const raw = input.format === 'gatecar-piece-project' && input.version === 1 ? input :
-      input.editor?.version === 1 ? {pieces:input.editor.pieces,name:input.name} : null;
+      input.editor?.version === 1 ? {...input.editor,name:input.name} : null;
     if (!raw) throw Error('请选择拼装台保存的工程（.gatecar.json），或带有元件信息的仿真地图（.track.json）。');
     if (!Array.isArray(raw.pieces) || raw.pieces.length>M.MAX_PIECES) throw Error('工程元件列表无效或超过上限。');
     const seen = new Set();
@@ -40,11 +40,37 @@
     // A draft can be open or have a clearance issue after a neighbouring road
     // was removed. It must still open so that the user can move the fixture.
     for(const p of pieces)for(const f of p.features||[])M.featurePose(p,f);
-    return {name:String(raw.name||'未命名赛道').trim().slice(0,80)||'未命名赛道',pieces};
+    const launch=M.normalizeLaunch(pieces,raw.launch);
+    return {name:String(raw.name||'未命名赛道').trim().slice(0,80)||'未命名赛道',pieces,...(launch?{launch}:{})};
   }
-  const envelope = d => ({format:'gatecar-piece-project',version:1,name:d.name,pieces:d.pieces});
+  const envelope = d => ({format:'gatecar-piece-project',version:1,name:d.name,pieces:d.pieces,...(d.launch?{launch:d.launch}:{})});
   let doc=fresh('club');
-  let selected=null,featureId=null,tool='select',focusPort='',findIndex=0,analysis=M.analyze(doc.pieces);
+  let selected=null,featureId=null,tool='select',focusPort='',findIndex=0,analysis=M.analyze(doc.pieces,doc.launch);
+  let selection=[];
+  function setSelection(items){
+    selection=items;
+    const primary=items.at(-1);
+    selected=primary?.pieceId??null;featureId=primary?.featureId??null;
+  }
+  function selectOnly(pieceId,featureId=null){setSelection(pieceId?[{pieceId,featureId}]:[]);}
+  function toggleSelection(pieceId,featureId){
+    if(featureId&&selection.some(item=>item.pieceId===pieceId&&!item.featureId))return;
+    const exact=selection.some(item=>item.pieceId===pieceId&&(item.featureId??null)===featureId);
+    // A host and one of its own fixtures cannot be transformed twice.
+    const rest=selection.filter(item=>item.pieceId!==pieceId||(featureId&&item.featureId&&item.featureId!==featureId));
+    setSelection(exact?rest:[...rest,{pieceId,featureId}]);
+    focusPort='';lastHint='';
+  }
+  function isLaunchMark(pieceId,featureId){
+    return doc.launch?.mode==='zebra'&&doc.launch.pieceId===pieceId&&doc.launch.featureId===featureId;
+  }
+  function commitGroup(result,movedFixtures=[]){
+    checkpoint();
+    const index=movedFixtures.findIndex(f=>isLaunchMark(f.pieceId,f.feature.id));
+    if(index>=0)doc.launch={mode:'zebra',...result.selection.filter(item=>item.featureId)[index]};
+    doc.pieces=result.pieces;setSelection(result.selection);
+    tool='select';focusPort='';pointer=null;pasteFixture=copiedFeatures=null;remember();
+  }
   const isFixture=t=>Object.hasOwn(F.names,t);
   const fixtureDefaults=clone(M.featureDefaults);
   const defaults=Object.fromEntries(Object.entries(M.catalog).map(([k,v])=>[k,{...v.defaults,heading:0}]));
@@ -52,7 +78,7 @@
   let pointer=null,ghost=null,gesture=null,paletteDrag=null,panKey=false,drawPending=false,trialBusy=false,exportingPng=false;
   let portMark=null,lastHint='',toastTimer,serial=1,draggedButton=null,geometryCache=new WeakMap();
   let ghostAlignment=null;
-  let ghostJoint=null,placementFlip=null,lastPlacement=null;
+  let ghostJoint=null,placementTurn=null,lastPlacement=null;
   const isBend=type=>type==='curve-left'||type==='curve-right';
   const selectedPiece=()=>doc.pieces.find(p=>p.id===selected);
   const selectedFixture=()=>selectedPiece()?.features?.find(f=>f.id===featureId);
@@ -66,11 +92,17 @@
     $('saveState').textContent=text;$('saveState').title=path;
   },warn:text=>notify(text,true)});
   function draftMark(){files.save(envelope(doc));}
-  function pkg(){return {doc:clone(doc),selected,featureId,focusPort};}
+  function pkg(){return {doc:clone(doc),selection,focusPort};}
   function checkpoint(){history.push(pkg());if(history.length>70)history.shift();future.length=0;}
   function clearFixturePreview(){fixturePreview=null;fixtureHint='';}
-  function remember(){analysis=M.analyze(doc.pieces);ghost=ghostJoint=placementFlip=lastPlacement=null;clearFixturePreview();portMark=null;lastHint='';draftMark();renderUI();draw();}
-  function restore(s){doc=s.doc;selected=s.selected;featureId=s.featureId;focusPort=s.focusPort;tool='select';pointer=null;remember();}
+  function remember(){
+    if(doc.launch?.mode==='zebra'&&!doc.pieces.find(p=>p.id===doc.launch.pieceId)?.features?.some(f=>f.id===doc.launch.featureId&&f.kind==='zebra')){
+      doc.launch={mode:'road'};
+    }
+    analysis=M.analyze(doc.pieces,doc.launch);ghost=ghostJoint=placementTurn=lastPlacement=null;
+    clearFixturePreview();portMark=null;lastHint='';draftMark();renderUI();draw();
+  }
+  function restore(s){doc=s.doc;setSelection(s.selection);focusPort=s.focusPort;tool='select';pointer=null;remember();}
   function undo(){if(!history.length)return;future.push(pkg());restore(history.pop());notify('已撤销');}
   function redo(){if(!future.length)return;history.push(pkg());restore(future.pop());notify('已重做');}
   function notify(text,error=false){const n=$('notice');n.textContent=text;n.dataset.error=String(error);n.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{n.hidden=true;},error?6600:2300);}
@@ -111,6 +143,11 @@
     for(const piece of doc.pieces)for(const f of piece.features||[]){
       const pose=M.featurePose(piece,f),l=pose.length,w=pose.width;
       ctx.save();ctx.translate(pose.x,-pose.y);ctx.rotate(-pose.heading*rad);
+      if(f.kind==='zebra'){
+        ctx.fillStyle='#141414';
+        for(const offset of M.ZEBRA.offsets)ctx.fillRect(-l/2,offset-M.ZEBRA.stripeWidth/2,l,M.ZEBRA.stripeWidth);
+        ctx.restore();continue;
+      }
       if(f.kind==='ramp'){
         const run=(l-f.platform)/(2*l),gradient=ctx.createLinearGradient(-l/2,0,l/2,0);
         gradient.addColorStop(0,'#ccd0d6');gradient.addColorStop(run,'#f5f5f7');
@@ -127,21 +164,27 @@
   // Moving the placement preview must not rebuild a large, otherwise unchanged layout.
   let roadStamp=[],portStamp=[],handleStamp=[],fixtureStamp=[];
   const same=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
-  function drawRoads(pieces,u,guides,activeId,moved){
+  function drawRoads(pieces,u,guides,active,moved){
     const rs=frag(),fills=frag(),lines=frag(),hits=frag();
     const paths=pieces.map(p=>[p,shape(p)]);
-    for(const [p,d] of paths)rs.append(stroke(d,p.id===activeId?'#49dba9':'#a4babc',p.id===activeId?.51:.455));
-    for(const [p,d] of paths)fills.append(stroke(d,p.id===activeId?'#cdeddd':'#e6eeeb',.414));
+    const picked=new Set(active?.filter(item=>!item.featureId).map(item=>item.pieceId));
+    for(const [p,d] of paths)rs.append(stroke(d,picked.has(p.id)?'#49dba9':'#a4babc',picked.has(p.id)?.51:.455));
+    for(const [p,d] of paths)fills.append(stroke(d,picked.has(p.id)?'#cdeddd':'#e6eeeb',.414));
     rs.append(fills);
-    if(guides)for(const [p,d] of paths)lines.append(stroke(d,p.id===activeId?'#237c62':'#859a97',.012,{'stroke-dasharray':'.085 .065'}));
+    if(guides)for(const [p,d] of paths)lines.append(stroke(d,picked.has(p.id)?'#237c62':'#859a97',.012,{'stroke-dasharray':'.085 .065'}));
     rs.append(lines);
     if(!moved)for(const {a} of analysis.connections){
       const dx=-Math.sin(a.heading*rad)*.202,dy=Math.cos(a.heading*rad)*.202;
       rs.append(stroke(`M${a.x-dx} ${-a.y+dy}l${2*dx} ${-2*dy}`,'#adbebb',Math.max(.007,.67*u),{'pointer-events':'none'}));
     }
-    if(pieces.length){
-      const first=pieces[0];rs.append(el('rect',{x:-.055,y:-.217,width:.11,height:.434,fill:'url(#checks)',stroke:'#263d44','stroke-width':.007,transform:`translate(${first.x} ${-first.y}) rotate(${-first.heading})`}));
-      const needle=el('g',{transform:`translate(${first.x} ${-first.y}) rotate(${-first.heading})`});
+    const start=analysis.zebraStart??pieces[0];
+    if(start){
+      const transform=`translate(${start.x} ${-start.y}) rotate(${-start.heading})`;
+      const onTape=doc.launch?.mode==='zebra';
+      if(onTape)rs.append(stroke('M-.055 -.22V-.34','#263d44',.009,{transform}));
+      const flag=onTape?{y:-.34,height:.075}:{y:-.217,height:.434};
+      rs.append(el('rect',{x:-.055,width:.11,...flag,fill:'url(#checks)',stroke:'#263d44','stroke-width':.007,transform}));
+      const needle=el('g',{transform});
       needle.append(el('path',{d:'M.09 -.059L.20 0 .09 .059Z',fill:'#156b50'}));rs.append(needle);
     }
     for(const [p,d] of paths){const hit=stroke(d,'transparent',Math.max(.45,10*u),{'data-piece-id':p.id,'pointer-events':'stroke'});hit.append(el('title',{},M.catalog[p.type].label+' · 点选或拖动'));hits.append(hit);}
@@ -149,7 +192,7 @@
   }
   function drawPorts(visiblePorts,u,selectedVisible,moved){
     const ports=frag();
-    if(!moved && selectedVisible && selectedPiece()&&!selectedFixture()){
+    if(!moved && selectedVisible && selection.length===1&&selectedPiece()&&!selectedFixture()){
       const target=selectedPiece(),list=M.ports(target);
       for(const p of list.filter(p=>!open().some(q=>keyOf(q)===keyOf(p))))ports.append(el('circle',{cx:p.x,cy:-p.y,r:4*u,fill:'#153f3b',stroke:'#aff5d6','stroke-width':1.5*u,'pointer-events':'none'}));
     }
@@ -236,32 +279,43 @@
     const u=view.w/w,preview=frag();
     const stretch=gesture?.kind==='stretch'?gesture:null;
     const moved=(stretch||gesture?.kind==='move')&&gesture.moved?gesture.preview:null;
-    const guides=$('guides').checked,selectedVisible=tool==='select',activeId=selectedVisible&&!selectedFixture()?selected:null;
+    const group=gesture?.kind==='group'&&gesture.moved?gesture:null;
+    const guides=$('guides').checked,selectedVisible=tool==='select',active=selectedVisible?selection:null;
     board.dataset.mode=tool;
-    const nextRoad=[doc.pieces,moved,u,guides,activeId];
-    if(!same(nextRoad,roadStamp)){roadStamp=nextRoad;drawRoads(moved?doc.pieces.map(p=>p.id===moved.id?moved:p):doc.pieces,u,guides,activeId,moved);}
+    const nextRoad=[doc.pieces,analysis,moved,u,guides,active,group?.dx,group?.dy];
+    if(!same(nextRoad,roadStamp)){
+      roadStamp=nextRoad;
+      const roads=group?doc.pieces.map(p=>group.roadIds.has(p.id)?{...p,x:p.x+group.dx,y:p.y+group.dy}:p):
+        moved?doc.pieces.map(p=>p.id===moved.id?moved:p):doc.pieces;
+      drawRoads(roads,u,guides,active,moved||group);
+    }
     const movingFixture=gesture?.kind==='fixtureMove'&&gesture.moved&&fixturePreview;
-    const nextFixtures=[doc.pieces,moved,selectedVisible,selected,featureId,!!movingFixture];
+    const nextFixtures=[doc.pieces,moved,active,group?.dx,group?.dy,!!movingFixture];
     if(!same(fixtureStamp,nextFixtures)){
       fixtureStamp=nextFixtures;
       const layer=frag();
       for(const original of doc.pieces){
         const host=moved?.id===original.id?moved:original;
         for(const f of host.features||[]){
-          const active=selectedVisible&&host.id===selected&&f.id===featureId;
-          if(!(active&&movingFixture))layer.append(F.symbol(host,f,el,active));
+          const picked=active?.some(item=>item.pieceId===host.id&&item.featureId===f.id);
+          if(picked&&movingFixture)continue;
+          const symbol=F.symbol(host,f,el,picked);
+          if(group&&(picked||group.roadIds.has(host.id))){
+            const wrapper=el('g',{transform:`translate(${group.dx} ${-group.dy})`});
+            wrapper.append(symbol);layer.append(wrapper);
+          }else layer.append(symbol);
         }
       }
       appendFragment('featuresLayer',layer);
     }
-    const visiblePorts=moved?(stretch?stretch.visiblePorts:gesture.freePorts):open();
-    const nextPorts=[visiblePorts,u,activeId,!moved,focusPort,keyOf(portMark)];
-    if(!same(nextPorts,portStamp)){portStamp=nextPorts;drawPorts(visiblePorts,u,selectedVisible,moved);}
+    const visiblePorts=group?group.freePorts:moved?(stretch?stretch.visiblePorts:gesture.freePorts):open();
+    const nextPorts=[visiblePorts,u,active,!moved,focusPort,keyOf(portMark)];
+    if(!same(nextPorts,portStamp)){portStamp=nextPorts;drawPorts(visiblePorts,u,selectedVisible,moved||group);}
     if(ghost){
       const d=shape(ghost);preview.append(stroke(d,'#76dab1',.47,{opacity:'.88'}),stroke(d,'#4d9789',.405,{opacity:'.82'}),stroke(d,'#c1ffe4',.018,{'stroke-dasharray':'.07 .048'}));
       const p=M.ports(ghost)[0];preview.append(el('circle',{cx:p.x,cy:-p.y,r:4*u,fill:'#fbc56e'}));
     }
-    const alignment=moved?gesture.alignment:ghost&&ghostAlignment;
+    const alignment=group?group.alignment:moved?gesture.alignment:ghost&&ghostAlignment;
     if(alignment?.horizontal)drawAlignmentGuide(preview,'horizontal',alignment.horizontal,u);
     if(alignment?.vertical)drawAlignmentGuide(preview,'vertical',alignment.vertical,u);
     if(fixturePreview){
@@ -269,7 +323,7 @@
       symbol.setAttribute('opacity','.76');preview.append(symbol);
     }
     if(isFixture(tool)||gesture?.kind==='fixtureMove')statusText();
-    const choice=selectedVisible&&!selectedFixture()&&(!moved||stretch)?(stretch?.preview||selectedPiece()):null;
+    const choice=selectedVisible&&!$('multiSelect').checked&&selection.length===1&&!selectedFixture()&&(!moved||stretch)?(stretch?.preview||selectedPiece()):null;
     const handle=choice?.type==='straight'?choice:null, nextHandles=[handle,u,stretch?.end,!!stretch?.target];
     if(!same(handleStamp,nextHandles)){handleStamp=nextHandles;drawHandles(...nextHandles);}
     drawStretchInfo(stretch,u,preview);
@@ -277,7 +331,7 @@
     const len=[.1,.25,.5,1,2,5,10,20].reduce((a,b)=>Math.abs(b/u-54)<Math.abs(a/u-54)?b:a,1);
     $('scaleRule').style.width=`${len/u}px`;$('scaleLabel').textContent=len<1?`${len*100} cm`:`${len} m`;
     $('canvasEmpty').hidden=!!doc.pieces.length||!!ghost;
-    board.style.cursor=(stretch?resizeCursor(stretch.initial.heading):gesture?.kind==='pan'?'grabbing':panKey||tool==='pan'?'grab':kind(tool)||isFixture(tool)?'crosshair':gesture?.kind==='move'||gesture?.kind==='fixtureMove'?'grabbing':'default');
+    board.style.cursor=(stretch?resizeCursor(stretch.initial.heading):gesture?.kind==='pan'?'grabbing':panKey||tool==='pan'?'grab':kind(tool)||isFixture(tool)?'crosshair':['move','group','fixtureMove'].includes(gesture?.kind)?'grabbing':'default');
   }
   function schedule(){if(drawPending)return;drawPending=true;requestAnimationFrame(()=>{drawPending=false;draw();});}
   function buildPalette(){
@@ -295,6 +349,8 @@
     const choice=kind(tool);
     const text=fixtureHint || lastHint || (isFixture(tool)?F.tips[tool]:choice?`正在放置${M.catalog[tool].label}：点画布自由摆放，点绿色接口续接。右键或 Esc 取消。`
       :tool==='pan'?'拖动画布平移；滚轮或右下角的 ＋ / − 可以缩放。'
+      :selection.length>1?`已选 ${selection.length} 项，拖动选中项可整组移动，Ctrl+C / Ctrl+V 复制粘贴。`
+      :$('multiSelect').checked?'点选元件加入选区，再点一次移出。拖动已选元件可移动选区。'
       :selectedFixture()?'拖动设施可重新放置，右侧可调整参数，Delete 删除。'
       :selectedPiece()?.type==='straight'?'拖黄色双箭头拉长或缩短，另一端固定。拖路面可搬移；右键或 Esc 取消选择。'
       :selectedPiece()?'拖路面可搬移元件；右键或 Esc 取消选择。'
@@ -304,7 +360,7 @@
   function renderCurveJoints(){
     const tools=$('curveJointTools'),choice=$('curveJointChoice'),button=$('fitCurveJoint'),hint=$('curveJointHint');
     tools.hidden=true;
-    if(tool!=='select'||featureId||open().length<2)return;
+    if(tool!=='select'||selection.length>1||featureId||open().length<2)return;
     const order=new Map(doc.pieces.map((p,i)=>[p.id,i]));
     const host=p=>doc.pieces[order.get(p.pieceId)];
     const curves=open().filter(p=>host(p).type.startsWith('curve-'));
@@ -358,26 +414,50 @@
     $('exportPng').disabled=!doc.pieces.length||exportingPng;
     $('tryTrack').title=analysis.closed?'用这张地图打开北科大视觉循迹仿真':'所有元件拼成一圈后即可试跑';
     $('statusDot').dataset.open=String(!analysis.closed);
-    const mayAppend=kind(tool)&&(!doc.pieces.length||!!nextPort())&&!(tool==='figure8'&&doc.pieces.some(p=>p.type==='figure8'));
+    const mayAppend=kind(tool)&&(!doc.pieces.length||!!nextPort());
     $('append').disabled=!mayAppend;$('append').querySelector('span').textContent=doc.pieces.length?'接到开口':'放在画布中央';
     $('append').closest('.append-box').hidden=isFixture(tool);
     $('appendHelp').textContent=!kind(tool)?'先选一种元件，再快速续接。':!doc.pieces.length?'也可以点画布任意位置放下。':nextPort()?'连续点击，可从同一端向前拼。':'当前没有开口，可在空处另放一块。';
     const picker=$('piecePicker');$('pickerWrap').hidden=!doc.pieces.length;
     picker.replaceChildren(new Option('从列表选择…',''));
     for(const [i,p] of doc.pieces.entries()){
-      picker.add(new Option(`${i+1} · ${M.catalog[p.type].label}${i===0?'（起点）':''}`,p.id));
+      picker.add(new Option(`${i+1} · ${M.catalog[p.type].label}${i===0&&!analysis.zebraStart?'（起点）':''}`,p.id));
       if(tool==='select'&&selected===p.id&&!featureId)picker.selectedIndex=picker.length-1;
       for(const f of p.features||[]){
-        const opt=new Option(`　↳ ${F.names[f.kind]} · ${+(f.along*100).toFixed(1)} cm`,JSON.stringify([p.id,f.id]));
+        const opt=new Option(`　↳ ${F.names[f.kind]} · ${+(f.along*100).toFixed(1)} cm${isLaunchMark(p.id,f.id)?'（起点）':''}`,JSON.stringify([p.id,f.id]));
         opt.dataset.hostId=p.id;opt.dataset.featureId=f.id;picker.add(opt);
         if(tool==='select'&&selected===p.id&&featureId===f.id)picker.selectedIndex=picker.length-1;
       }
     }
     properties();statusText();
   }
+  function addAutomaticStartOption(holder){
+    if(!doc.launch||!doc.pieces.some(p=>p.features?.some(f=>f.kind==='zebra')))return;
+    const button=document.createElement('button');
+    button.type='button';button.className='start-at';button.textContent='恢复自动发车（首条标线前 40 cm）';
+    button.onclick=()=>{checkpoint();delete doc.launch;remember();};
+    holder.querySelector('.property-buttons').append(button);
+  }
   function properties(){
+    if(tool==='select'&&selection.length>1){
+      const clickHint=$('multiSelect').checked?'点击元件可增减选择。':'按住 Ctrl 或 Shift 点击可增减选择。';
+      $('properties').innerHTML=`<div class="intro-card"><strong id="propertyTitle">已选 ${selection.length} 项</strong><p>拖动任一选中项可整组移动。${clickHint}</p></div><div class="property-buttons"><button id="duplicate">${icon('copy')}复制一组</button><button class="danger" id="delete">${icon('trash')}删除所选</button></div>`;
+      $('duplicate').onclick=()=>{try{pasteGroup(M.selectionBundle(doc.pieces,selection),null,null);}catch(err){notify(err.message,true);}};
+      $('delete').onclick=removeSelected;return;
+    }
     const holder=$('properties'),fixture=isFixture(tool)?{...fixtureSettings(),kind:tool}:tool==='select'&&selectedFixture();
-    if(fixture){F.inspector(holder,fixture,isFixture(tool),changeFixtureProperty,removeSelected,()=>setTool('select'));return;}
+    if(fixture){
+      const hasApproach=fixture.kind!=='zebra'||isFixture(tool)||M.zebraHasApproach(selectedPiece(),fixture,doc.pieces,analysis);
+      const launchMark=tool==='select'&&fixture.kind==='zebra'?{
+        selected:isLaunchMark(selected,fixture.id),choose:()=>{
+          checkpoint();doc.launch={mode:'zebra',pieceId:selected,featureId:fixture.id};remember();
+          notify('已将发车点设在这条斑马线的中心。');
+        }
+      }:null;
+      F.inspector(holder,fixture,isFixture(tool),changeFixtureProperty,removeSelected,()=>setTool('select'),hasApproach,launchMark);
+      if(launchMark)addAutomaticStartOption(holder);
+      return;
+    }
     const placing=kind(tool),p=placing?{type:tool,...defaults[tool]}:tool==='select'?selectedPiece():null;
     if(!p){holder.innerHTML='<div class="intro-card"><strong id="propertyTitle">从画布选一块元件</strong><p>选中后可改长度、半径或朝向。</p></div><ol class="guide-steps"><li><b>01</b><span>选元件，点画布放下。</span></li><li><b>02</b><span>在绿色接口点一下，下一段会自动对齐。</span></li><li><b>03</b><span>接成一圈后，点「去仿真试跑」。</span></li></ol>';return;}
     const def=M.catalog[p.type],labels={length:p.type==='cross'?'两轴长度':p.type==='cross-ring'?'路口外直道':p.type.includes('ring')||p.type==='figure8'?'直道总长':'直道长度',radius:'中心线半径',angle:'弯道转角',heading:'入口朝向'};
@@ -387,17 +467,28 @@
     if(p.type==='cross-ring')fields+=`<label class="property-row" for="prop-side"><span>从入口看</span><select id="prop-side"><option value="left"${p.side==='left'?' selected':''}>向左回绕</option><option value="right"${p.side==='right'?' selected':''}>向右回绕</option></select></label>`;
     const swapTypes=['straight','ring-left','ring-right','figure8'];
     const replacement=!placing&&swapTypes.includes(p.type)?`<label class="property-row" for="replaceType"><span>同长替换</span><select id="replaceType">${swapTypes.map(t=>`<option value="${t}"${t===p.type?' selected':''}>${M.catalog[t].label}</option>`).join('')}</select></label>`:'';
-    const isStart=!placing&&p===doc.pieces[0];
-holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>${placing?'待放置元件':'已选中元件'}</small><strong id="propertyTitle">${def.label}</strong></div></div><div class="property-form">${fields}${replacement}</div><div class="property-buttons"><button id="rotateLeft" title="绕入口逆时针旋转 15°">↺ 左转 15°</button><button id="rotateRight" title="绕入口顺时针旋转 15°">↻ 右转 15°</button>${placing?`<button class="start-at" id="donePlacing">${icon('cursor')}完成放置</button>`:`<button id="duplicate">${icon('copy')}复制</button><button class="danger" id="delete">${icon('trash')}删除</button><button class="start-at" id="startHere" ${isStart?'disabled':''}>⚑ ${isStart?'当前发车元件':'从这块元件发车'}</button>`}</div><p class="property-tip">${tips[p.type]}</p>`;
+    const isStart=!placing&&doc.launch?.mode==='road'&&p===doc.pieces[0];
+    const startLabel=isStart?'当前发车点 · 元件入口':'从这块元件发车';
+holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>${placing?'待放置元件':'已选中元件'}</small><strong id="propertyTitle">${def.label}</strong></div></div><div class="property-form">${fields}${replacement}</div><div class="property-buttons"><button id="rotateLeft" title="绕入口逆时针旋转 15°">↺ 左转 15°</button><button id="rotateRight" title="绕入口顺时针旋转 15°">↻ 右转 15°</button>${placing?`<button class="start-at" id="donePlacing">${icon('cursor')}完成放置</button>`:`<button id="duplicate">${icon('copy')}复制</button><button class="danger" id="delete">${icon('trash')}删除</button><button class="start-at" id="startHere" ${isStart?'disabled':''}>⚑ ${startLabel}</button>`}</div><p class="property-tip">${tips[p.type]}</p>`;
     for(const input of holder.querySelectorAll('[data-property]'))input.addEventListener('change',()=>changeProperty(input.dataset.property,input.valueAsNumber));
     if($('prop-side'))$('prop-side').onchange=e=>changeProperty('side',e.target.value);
     $('rotateLeft').onclick=()=>rotate(15);$('rotateRight').onclick=()=>rotate(-15);
     if(placing)$('donePlacing').onclick=()=>setTool('select');
-    if(!placing){$('delete').onclick=removeSelected;$('duplicate').onclick=duplicate;if($('replaceType'))$('replaceType').onchange=ev=>replaceSelected(ev.target.value);$('startHere').onclick=()=>{checkpoint();doc.pieces=[p,...doc.pieces.filter(z=>z!==p)];remember();notify('棋盘格已移到这个元件的入口，绿箭头是新的发车方向。');};}
+    if(!placing){
+      $('delete').onclick=removeSelected;$('duplicate').onclick=duplicate;
+      if($('replaceType'))$('replaceType').onchange=ev=>replaceSelected(ev.target.value);
+      $('startHere').onclick=()=>{
+        checkpoint();doc.pieces=[p,...doc.pieces.filter(z=>z!==p)];doc.launch={mode:'road'};remember();
+        notify('发车点已移到这个元件的入口。');
+      };
+      addAutomaticStartOption(holder);
+    }
   }
   function setTool(t,fixtureTemplate=null){
+    $('multiSelect').checked=t==='multi-select';
+    if(t==='multi-select')t='select';
     tool=t;gesture=null;ghost=null;copiedFeatures=null;pasteFixture=fixtureTemplate;clearFixturePreview();portMark=null;pointer=null;lastHint='';
-    placementFlip=null;if(kind(t))lastPlacement=null;
+    placementTurn=null;if(kind(t))lastPlacement=null;
     renderUI();draw();
   }
   function validateFixtures(pieces){
@@ -459,7 +550,9 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     try{
       const {host,feature}=candidateAt(at,drag,hostId);
       const pieces=withFixture(drag?drag.rest:doc.pieces,host.id,feature);
-      checkpoint();doc.pieces=pieces;selected=host.id;featureId=feature.id;focusPort='';
+      checkpoint();
+      if(drag&&isLaunchMark(drag.host.id,drag.feature.id))doc.launch={mode:'zebra',pieceId:host.id,featureId:feature.id};
+      doc.pieces=pieces;selectOnly(host.id,feature.id);focusPort='';
       const wasPasted=!!pasteFixture;
       tool='select';pasteFixture=null;pointer=null;remember();
       if(wasPasted)notify('已粘贴'+F.names[feature.kind]+'。');
@@ -476,56 +569,86 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       if((k!=='side'&&!Number.isFinite(v))||k==='heading'&&Math.abs(v)>360)throw Error('请输入有效范围内的数值。');
       const q=M.makePiece(p.type,{...p,[k]:v});
       if(p[k]===q[k]){properties();return;}
-      if(placing){defaults[tool][k]=q[k];placementFlip=null;refreshGhost();renderUI();draw();}
+      if(placing){defaults[tool][k]=q[k];placementTurn=null;refreshGhost();renderUI();draw();}
       else changeRoad(p,q);
     }catch(e){notify(e.message,true);properties();}
   }
-  function rotate(by){if(isFixture(tool)||tool==='select'&&selectedFixture())return;const p=kind(tool)?defaults[tool]:selectedPiece();if(p&&tool!=='pan')changeProperty('heading',norm(p.heading+by));}
-  function duplicate(){const p=selectedPiece();if(!p)return;if(p.type==='figure8'){notify('一张赛道最多放一个八字环岛。',true);return;}for(const k of [...Object.keys(M.catalog[p.type].defaults),'heading'])defaults[p.type][k]=p[k];setTool(p.type);copiedFeatures=p.features;statusText('点画布放置副本，或点一个绿色接口接上。');}
-  function removeSelected(){const p=selectedPiece();if(!p)return;const f=selectedFixture();checkpoint();doc.pieces=f?withoutFixture(doc.pieces,p.id,f.id):doc.pieces.filter(q=>q!==p);selected=featureId=null;focusPort='';remember();notify(`已删除${f?F.names[f.kind]:M.catalog[p.type].label}，可以撤销。`);}
-  function replaceSelected(type){const p=selectedPiece();if(!p||p.type===type)return;try{if(type==='figure8'&&doc.pieces.some(q=>q!==p&&q.type===type))throw Error('一张赛道最多放一个八字环岛。');const q=M.makePiece(type,{...p,id:p.id});changeRoad(p,q);notify('已替换，原来的两个接口位置不变。');}catch(e){notify(e.message,true);properties();}}
+  function rotate(by){if(isFixture(tool)||tool==='select'&&(selection.length>1||selectedFixture()))return;const p=kind(tool)?defaults[tool]:selectedPiece();if(p&&tool!=='pan')changeProperty('heading',norm(p.heading+by));}
+  function duplicate(){const p=selectedPiece();if(!p)return;for(const k of [...Object.keys(M.catalog[p.type].defaults),'heading'])defaults[p.type][k]=p[k];setTool(p.type);copiedFeatures=p.features;statusText('点画布放置副本，或点一个绿色接口接上。');}
+  function removeSelected(){
+    if(!selection.length)return;
+    const f=selectedFixture(),label=selection.length>1?`${selection.length} 项`:f?F.names[f.kind]:M.catalog[selectedPiece().type].label;
+    checkpoint();doc.pieces=M.withoutSelection(doc.pieces,selection);setSelection([]);focusPort='';remember();
+    notify(`已删除${label}，可以撤销。`);
+  }
+  function replaceSelected(type){const p=selectedPiece();if(!p||p.type===type)return;try{const q=M.makePiece(type,{...p,id:p.id});changeRoad(p,q);notify('已替换，原来的两个接口位置不变。');}catch(e){notify(e.message,true);properties();}}
   const snapRadius=()=>Math.min(.48,Math.max(.14,metre()*20));
   function nearPort(pt,tolerance=snapRadius()){let best=null,d=tolerance;for(const p of open()){const gap=Math.hypot(p.x-pt.x,p.y-pt.y);if(gap<=d){best=p;d=gap;}}return best;}
   function portFrom(node){const n=node?.closest('[data-port-key]');return n?open().find(p=>p.pieceId===n.dataset.portPiece&&p.key===n.dataset.portKey):null;}
   // analyze() already calculated all port poses. Keep the flat list until the layout changes.
   let guideLayout,guidePorts;
-  function alignPiece(raw,alt,previous){
+  function alignPiece(raw,alt,previous,tolerance=Math.min(.10,7*metre())){
     const axes={horizontal:$('horizontalSnap').checked,vertical:$('verticalSnap').checked};
     if(alt||!(axes.horizontal||axes.vertical))return null;
     if(guideLayout!==analysis){
       guidePorts=[...open(),...analysis.connections.flatMap(({a,b})=>[a,b])];
       guideLayout=analysis;
     }
-    return M.alignAxes(raw,guidePorts,axes,Math.min(.10,7*metre()),previous);
+    return M.alignAxes(raw,guidePorts,axes,tolerance,previous);
   }
-  function mirrorSnappedCurve(piece,joint,alignment){
-    const mirrored=M.flipCurve(piece,joint?.source?.key??'in');
-    if(!joint&&alignment){
-      const ports=M.ports(mirrored);
-      for(const [guide,axis] of [[alignment.horizontal,'y'],[alignment.vertical,'x']]){
-        if(guide)mirrored[axis]+=guide.target[axis]-ports.find(p=>p.key===guide.source.key)[axis];
+  function turnAtSnap(piece,joint,alignment,at,angle,quarterTurn,previous){
+    if(joint&&!quarterTurn)return angle>0&&isBend(piece.type)?{piece:M.flipCurve(piece,joint.source?.key??'in'),joint}:null;
+    const guides=['horizontal','vertical'].filter(axis=>alignment?.[axis]&&$(axis+'Snap').checked);
+    if(!quarterTurn&&!guides.length)return null;
+    // Different ends may each line up with an axis. Pivot about the one nearest the pointer.
+    const candidates=guides.map(axis=>alignment[axis].source);
+    const distance=p=>Math.hypot(p.x-at.x,p.y-at.y);
+    const pinnedKey=joint?(joint.source?.key??'in'):quarterTurn?previous?.pivotKey:null;
+    const ports=M.ports(piece);
+    const pivot=ports.find(p=>p.key===pinnedKey)??
+      candidates.reduce((best,p)=>!best||distance(p)<distance(best)?p:best,null)??ports[0];
+    const turned=M.connect(piece,pivot.key,{...pivot,heading:pivot.heading+180+angle});
+    const source=M.ports(turned).find(p=>p.key===pivot.key);
+    const pinned={};
+    for(const axis of guides){
+      const guide=alignment[axis];
+      if(guide.source.key===pivot.key)pinned[axis]={source,target:guide.target};
+    }
+    const result={piece:turned,alignment:pinned.horizontal||pinned.vertical?pinned:null};
+    if(quarterTurn){
+      result.pivotKey=pivot.key;
+      result.holdPort=joint?.target??previous?.holdPort;
+      if(result.holdPort&&Math.abs(norm(source.heading-result.holdPort.heading-180))<=M.JOIN_DEG){
+        result.source=source;result.target=result.holdPort;
       }
     }
-    return M.makePiece(mirrored.type,mirrored);
+    return result;
   }
-  // After a flip around the outlet, the entrance may be far from the cursor.
-  // Continue the drag from that exact pose so releasing the pointer keeps it.
-  function translateFromFlip(flip,pt){
-    const {piece,at}=flip;
+  // Preserve an explicit quarter-turn on release, even at an incompatible socket.
+  function holdTurn(turn,at,alt){
+    if(!turn||!turn.at||alt)return false;
+    const distance=Math.hypot(at.x-turn.at.x,at.y-turn.at.y);
+    if(turn.pivotKey)return distance<(turn.holdPort&&$('snap').checked?snapRadius():1e-7);
+    return turn.alignment&&distance<1e-7&&
+      ['horizontal','vertical'].every(axis=>!turn.alignment[axis]||$(axis+'Snap').checked);
+  }
+  function translateFromTurn(turn,pt){
+    const {piece,at}=turn;
     return M.makePiece(piece.type,{...piece,x:piece.x+(pt.x-at.x),y:piece.y+(pt.y-at.y)});
   }
-  function retainedJoint(raw,flip){
-    const joint=flip?.joint;
+  function retainedJoint(raw,turn){
+    const joint=turn?.joint;
     if(!joint)return null;
     const key=joint.source?.key??'in',source=M.ports(raw).find(p=>p.key===key);
     if(Math.hypot(source.x-joint.target.x,source.y-joint.target.y)>snapRadius())return null;
     return {piece:M.connect(raw,key,joint.target),source,target:joint.target};
   }
   function previewAt(pt,alt=false,preferred=null){
-    const raw=placementFlip?translateFromFlip(placementFlip,pt):
+    if(holdTurn(placementTurn,pt,alt))return placementTurn;
+    const raw=placementTurn?translateFromTurn(placementTurn,pt):
       M.makePiece(tool,{...defaults[tool],id:'~preview',x:pt.x,y:pt.y,features:copiedFeatures??undefined});
     if(!alt&&$('snap').checked){
-      const pinned=retainedJoint(raw,placementFlip);if(pinned)return pinned;
+      const pinned=retainedJoint(raw,placementTurn);if(pinned)return pinned;
       const target=preferred||nearPort(pt);
       if(target)return {piece:M.connect(raw,'in',target),target};
       const fitted=M.snapToPorts(raw,open(),snapRadius());
@@ -548,10 +671,9 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   function add(piece,alignment=null,anchorKey=null,selectCopy=false){
     if(!piece)return false;
     if(doc.pieces.length>=M.MAX_PIECES){notify(`最多可放 ${M.MAX_PIECES} 个元件。`,true);return false;}
-    if(piece.type==='figure8'&&doc.pieces.some(p=>p.type==='figure8')){notify('一张地图最多放一个八字环岛；单侧环岛可以重复放。',true);return false;}
     const q=M.makePiece(piece.type,{...piece,id:uid()});
     const pieces=[...doc.pieces,q];try{validateFixtures(pieces);}catch(err){notify(err.message,true);return false;}
-    checkpoint();doc.pieces=pieces;selected=q.id;featureId=null;focusPort=keyOf(M.ports(q).find(p=>p.key==='out'));
+    checkpoint();doc.pieces=pieces;selectOnly(q.id);focusPort=keyOf(M.ports(q).find(p=>p.key==='out'));
     if(selectCopy){tool='select';copiedFeatures=null;pasteFixture=null;}
     pointer=null;remember();
     lastPlacement={piece:q,alignment,anchorKey};
@@ -559,7 +681,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   }
   function placeAt(pt,alt,preferred){
     const fit=previewAt(pt,alt,preferred);
-    return add(fit.piece,fit.alignment,fit.target?(fit.source?.key??'in'):null);
+    return add(fit.piece,fit.alignment,fit.pivotKey??(fit.target?(fit.source?.key??'in'):null));
   }
   function append(){
     if(!kind(tool))return;
@@ -578,7 +700,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   }
   function hitHost(node){return node?.closest('[data-host-id]')?.dataset.hostId||node?.closest('[data-piece-id]')?.dataset.pieceId;}
   function setPointer(e,explicit=null){
-    if(!pointer)placementFlip=null;
+    if(!pointer)placementTurn=null;
     const at=coords(e),pressed=gesture?.kind==='place'&&gesture.explicit;
     if(pressed&&Math.hypot(pressed.x-at.x,pressed.y-at.y)<=snapRadius())explicit=pressed;
     pointer={...at,alt:e.altKey,explicit,hostId:hitHost(document.elementFromPoint(e.clientX,e.clientY))};
@@ -588,7 +710,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     const list=M.ports(p),tip=list.find(port=>port.key===end),fixed=list.find(port=>port.key!==end);
     const freePorts=M.analyze(doc.pieces.filter(q=>q!==p)).openPorts;
     const visiblePorts=freePorts.filter(q=>Math.hypot(q.x-fixed.x,q.y-fixed.y)>M.JOIN_M||Math.abs(norm(q.heading-fixed.heading-180))>M.JOIN_DEG);
-    selected=p.id;featureId=null;focusPort=keyOf(tip);lastHint='';
+    selectOnly(p.id);focusPort=keyOf(tip);lastHint='';
     gesture={kind:'stretch',id:e.pointerId,initial:p,end,tip,at,screen:[e.clientX,e.clientY],
       moved:false,preview:null,target:null,nearMiss:null,freePorts,visiblePorts};
     renderUI();
@@ -616,27 +738,65 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     const at=coords(e);
     if(!g.freePorts)g.freePorts=M.analyze(g.rest).openPorts;
     try{
-      const raw=g.flip?translateFromFlip(g.flip,at):{...g.initial,x:g.initial.x+at.x-g.at.x,y:g.initial.y+at.y-g.at.y};
-      const joint=!e.altKey&&$('snap').checked?(retainedJoint(raw,g.flip)??M.snapToPorts(raw,g.freePorts,snapRadius())):null;
+      if(holdTurn(g.turn,at,e.altKey)){
+        g.preview=g.turn.piece;g.alignment=g.turn.alignment;
+        g.joint=g.turn.target?g.turn:null;portMark=g.turn.target??null;return;
+      }
+      const raw=g.turn?translateFromTurn(g.turn,at):{...g.initial,x:g.initial.x+at.x-g.at.x,y:g.initial.y+at.y-g.at.y};
+      const joint=!e.altKey&&$('snap').checked?(retainedJoint(raw,g.turn)??M.snapToPorts(raw,g.freePorts,snapRadius())):null;
       g.joint=joint;
       g.alignment=joint?null:alignPiece(raw,e.altKey,g.alignment);
       g.preview=joint?.piece??g.alignment?.piece??M.makePiece(raw.type,raw);
       portMark=joint?.target??null;lastHint='';
     }catch{g.preview=g.joint=g.alignment=portMark=null;}
   }
+  function updateGroupMove(g,e){
+    g.moved ||= Math.hypot(e.clientX-g.screen[0],e.clientY-g.screen[1])>3;
+    if(!g.moved)return;
+    g.lastPoint={clientX:e.clientX,clientY:e.clientY,altKey:e.altKey};
+    const point=coords(e);g.dx=point.x-g.at.x;g.dy=point.y-g.at.y;
+    portMark=null;g.alignment=null;
+    if(e.altKey||!g.sources.length)return;
+    if($('snap').checked){
+      let nearest=snapRadius(),hit;
+      for(const s of g.sources)for(const t of g.freePorts){
+        if(Math.abs(norm(s.heading-t.heading-180))>M.JOIN_DEG)continue;
+        const dx=t.x-s.x,dy=t.y-s.y,d=Math.hypot(dx-g.dx,dy-g.dy);
+        if(d<nearest){nearest=d;hit={dx,dy,t};}
+      }
+      if(hit){g.dx=hit.dx;g.dy=hit.dy;portMark=hit.t;return;}
+    }
+    if(g.anchor){
+      const raw={...g.anchor,x:g.anchor.x+g.dx,y:g.anchor.y+g.dy};
+      const axes={horizontal:$('horizontalSnap').checked,vertical:$('verticalSnap').checked};
+      g.alignment=M.alignAxes(raw,g.freePorts,axes,Math.min(.10,7*metre()));
+      if(g.alignment){g.dx=g.alignment.piece.x-g.anchor.x;g.dy=g.alignment.piece.y-g.anchor.y;}
+    }
+  }
   function finishGesture(e,cancel=false){
     const g=gesture;if(!g||g.id!==e.pointerId)return;
     if(!cancel&&g.kind==='stretch')updateStretch(g,e); // Include the actual release position even between paints.
     if(!cancel&&g.kind==='move')updateMove(g,e);
+    if(!cancel&&g.kind==='group')updateGroupMove(g,e);
     gesture=null;
     if(board.hasPointerCapture(e.pointerId))board.releasePointerCapture(e.pointerId);
+    if(!cancel&&g.kind==='group'){
+      if(g.moved&&Math.hypot(g.dx,g.dy)>1e-7){
+        try{commitGroup(M.translateBundle(doc.pieces,g.bundle,g.dx,g.dy),g.bundle.fixtures);}
+        catch(error){notify(error.message,true);}
+      }else if(!g.moved){
+        if(g.removeOnClick)toggleSelection(g.hitId,g.hitFeature);
+        else if(!g.additive){selectOnly(g.hitId,g.hitFeature);focusPort='';lastHint='';}
+        renderUI();
+      }
+    }
     if(!cancel&&(g.kind==='move'||g.kind==='stretch')&&g.moved&&g.preview){
       if(g.preview.type!==g.initial.type||Math.hypot(g.preview.x-g.initial.x,g.preview.y-g.initial.y)>1e-7||Math.abs(norm(g.preview.heading-g.initial.heading))>.00001||
          (g.kind==='stretch'&&Math.abs(g.preview.length-g.initial.length)>1e-7)){
         let committed=false;
         try{
           changeRoad(g.initial,g.preview);committed=true;
-          if(g.kind==='move')lastPlacement={piece:g.preview,alignment:g.alignment,anchorKey:g.joint?.source?.key};
+          if(g.kind==='move')lastPlacement={piece:g.preview,alignment:g.alignment,anchorKey:g.joint?.source?.key??(g.preview===g.turn?.piece?g.turn.pivotKey:null)};
         }
         catch(err){notify(err.message,true);properties();}
         if(committed&&g.kind==='stretch'){
@@ -662,7 +822,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       const at=coords(e),target=g.explicit&&Math.hypot(g.explicit.x-at.x,g.explicit.y-at.y)<=snapRadius()?g.explicit:null;
       try{placeAt(at,e.altKey,target);}catch(err){notify(err.message,true);}
     }
-    if(!cancel&&g.kind==='pan'&&g.blank&&!g.moved){selected=featureId=null;focusPort='';lastHint='';renderUI();}
+    if(!cancel&&g.kind==='pan'&&g.blank&&!g.moved){setSelection([]);focusPort='';lastHint='';renderUI();}
     portMark=null;clearFixturePreview();if(cancel){ghost=null;pointer=null;}draw();
   }
   board.addEventListener('pointerdown',e=>{
@@ -672,12 +832,24 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     const id=e.target.closest('[data-piece-id]')?.dataset.pieceId, fixtureNode=e.target.closest('#featuresLayer [data-feature-id]');
     const pan=panKey||tool==='pan'||e.button===1;
     board.focus({preventScroll:true});e.preventDefault();
-    if(!pan&&isFixture(tool)){
+    const hitId=fixtureNode?.dataset.hostId??handle?.dataset.resizePiece??explicit?.pieceId??id;
+    const hitFeature=fixtureNode?.dataset.featureId??null;
+    const additive=tool==='select'&&($('multiSelect').checked||e.ctrlKey||e.shiftKey||e.metaKey);
+    const included=selection.some(s=>s.pieceId===hitId&&(!s.featureId||s.featureId===hitFeature));
+    if(!pan&&additive&&!hitId)return;
+    if(!pan&&tool==='select'&&(additive||(selection.length>1&&included))){
+      if(additive&&!included){toggleSelection(hitId,hitFeature);renderUI();}
+      const bundle=M.selectionBundle(doc.pieces,selection),roadIds=new Set(bundle.roads.map(p=>p.id));
+      // Delay deselecting a member until release, so dragging it moves the entire selection.
+      gesture={kind:'group',id:e.pointerId,bundle,roadIds,hitId,hitFeature,additive,removeOnClick:additive&&included,
+        anchor:bundle.roads.find(p=>p.id===hitId),at:pt,screen:[e.clientX,e.clientY],dx:0,dy:0,moved:false,
+        sources:M.analyze(bundle.roads).openPorts,freePorts:M.analyze(doc.pieces.filter(p=>!roadIds.has(p.id))).openPorts};
+    }else if(!pan&&isFixture(tool)){
       gesture={kind:'fixturePlace',id:e.pointerId};setPointer(e);
     }else if(!pan&&kind(tool)){
       gesture={kind:'place',id:e.pointerId,explicit};setPointer(e,explicit);
     }else if(!pan&&fixtureNode){
-      selected=fixtureNode.dataset.hostId;featureId=fixtureNode.dataset.featureId;focusPort='';lastHint='';
+      selectOnly(fixtureNode.dataset.hostId,fixtureNode.dataset.featureId);focusPort='';lastHint='';
       const host=selectedPiece(),feature=selectedFixture();renderUI();
       gesture={kind:'fixtureMove',id:e.pointerId,host,feature,origin:M.featurePose(host,feature),at:pt,
         screen:[e.clientX,e.clientY],moved:false,rest:withoutFixture(doc.pieces,selected,featureId)};
@@ -685,10 +857,10 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       const p=doc.pieces.find(q=>q.id===(handle?.dataset.resizePiece??explicit.pieceId));
       startStretch(e,p,handle?.dataset.resizeEnd??explicit.key,pt);
     }else if(!pan&&explicit){
-      focusPort=keyOf(explicit);selected=explicit.pieceId;featureId=null;lastHint='';renderUI();statusText('已选中这个开口。选择元件后，点「接到开口」可精确续接。');draw();return;
+      focusPort=keyOf(explicit);selectOnly(explicit.pieceId);lastHint='';renderUI();statusText('已选中这个开口。选择元件后，点「接到开口」可精确续接。');draw();return;
     }else if(!pan&&id){
       const p=doc.pieces.find(q=>q.id===id);if(!p)return;
-      selected=id;featureId=null;focusPort=keyOf(M.ports(p).find(q=>q.key==='out'));lastHint='';renderUI();
+      selectOnly(id);focusPort=keyOf(M.ports(p).find(q=>q.key==='out'));lastHint='';renderUI();
       gesture={kind:'move',id:e.pointerId,initial:p,at:pt,screen:[e.clientX,e.clientY],moved:false,rest:doc.pieces.filter(q=>q!==p)};
     }else{gesture={kind:'pan',id:e.pointerId,cx:view.cx,cy:view.cy,x:e.clientX,y:e.clientY,blank:!pan,moved:false};ghost=null;}
     board.setPointerCapture(e.pointerId);draw();
@@ -711,6 +883,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     }
     else if(g.kind==='stretch'){updateStretch(g,e);schedule();}
     else if(g.kind==='move'){updateMove(g,e);schedule();}
+    else if(g.kind==='group'){updateGroupMove(g,e);schedule();}
   });
   board.addEventListener('pointerup',e=>finishGesture(e));board.addEventListener('pointercancel',e=>finishGesture(e,true));
   board.addEventListener('lostpointercapture',e=>{if(gesture?.id===e.pointerId)finishGesture(e,true);});
@@ -752,12 +925,12 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     if(gesture)finishGesture({pointerId:gesture.id},true);
     if(paletteDrag){const g=paletteDrag;stopPalette({pointerId:g.id},true);draggedButton=g.button;}
     if(field?.matches('#properties input[id^="feature-"]'))field.value=field.defaultValue;
-    menusOff();selected=featureId=null;focusPort='';panKey=false;setTool('select');
+    menusOff();setSelection([]);focusPort='';panKey=false;setTool('select');
     board.focus({preventScroll:true});
   }
   function cancelOnBoard(e){
     e.preventDefault();
-    if(gesture||paletteDrag||selected!==null||focusPort||tool!=='select')cancelSelection();
+    if(gesture||paletteDrag||selected!==null||focusPort||tool!=='select'||$('multiSelect').checked)cancelSelection();
   }
   const frame=board.closest('.board-frame');
   // A second mouse button held during a left-button drag need not fire a second pointerdown.
@@ -765,15 +938,17 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   frame.addEventListener('contextmenu',cancelOnBoard);
   frame.closest('.workspace').addEventListener('contextmenu',e=>{
     if(!frame.contains(e.target)&&!e.target.closest('input,textarea,select,a,[contenteditable=true]')&&
-       (paletteDrag||gesture||selected!==null||tool!=='select'))cancelOnBoard(e);
+       (paletteDrag||gesture||selected!==null||tool!=='select'||$('multiSelect').checked))cancelOnBoard(e);
   });
   window.addEventListener('pointerup',e=>stopPalette(e));window.addEventListener('pointercancel',e=>stopPalette(e,true));
   $('append').onclick=append;$('findPort').onclick=revealPort;$('fit').onclick=fit;$('zoomIn').onclick=()=>zoom(1/1.26);$('zoomOut').onclick=()=>zoom(1.26);
   $('toolSelect').onclick=()=>setTool('select');$('toolPan').onclick=()=>setTool('pan');$('undo').onclick=undo;$('redo').onclick=redo;
-  $('piecePicker').onchange=e=>{const opt=e.target.selectedOptions[0];selected=opt?.dataset.hostId||e.target.value||null;featureId=opt?.dataset.featureId||null;focusPort=keyOf(!featureId&&selectedPiece()&&M.ports(selectedPiece()).find(p=>p.key==='out'));setTool('select');};
+  $('multiSelect').onchange=e=>{setTool(e.target.checked?'multi-select':'select');board.focus({preventScroll:true});};
+  $('piecePicker').onchange=e=>{const opt=e.target.selectedOptions[0];selectOnly(opt?.dataset.hostId||e.target.value,opt?.dataset.featureId);focusPort=keyOf(!featureId&&selectedPiece()&&M.ports(selectedPiece()).find(p=>p.key==='out'));setTool('select');};
   function refreshSnapping(alt){
-    if(gesture?.kind==='move'&&gesture.lastPoint){
-      updateMove(gesture,{...gesture.lastPoint,altKey:alt??gesture.lastPoint.altKey});
+    if((gesture?.kind==='move'||gesture?.kind==='group')&&gesture.lastPoint){
+      const update=gesture.kind==='move'?updateMove:updateGroupMove;
+      update(gesture,{...gesture.lastPoint,altKey:alt??gesture.lastPoint.altKey});
     }else{
       if(pointer&&alt!==undefined)pointer.alt=alt;
       refreshGhost();
@@ -788,7 +963,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   function menusOff(){for(const m of document.querySelectorAll('details.menu'))m.open=false;}
   for(const m of document.querySelectorAll('details.menu'))m.addEventListener('toggle',()=>{if(m.open)for(const n of document.querySelectorAll('details.menu'))if(n!==m)n.open=false;});
   document.addEventListener('click',e=>{if(!e.target.closest('details.menu'))menusOff();});
-  function openDoc(d){checkpoint();doc=d;selected=featureId=null;focusPort='';findIndex=0;tool='select';pointer=null;gesture=null;menusOff();remember();fit();}
+  function openDoc(d){checkpoint();doc=d;setSelection([]);focusPort='';findIndex=0;tool='select';$('multiSelect').checked=false;pointer=null;gesture=null;menusOff();remember();fit();}
   for(const [id,which] of Object.entries({newEmpty:'blank',newExample:'club',newOval:'oval',newCross:'cross'}))$(id).onclick=()=>openDoc(fresh(which));
   function filename(){return doc.name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,70)||'我的赛道';}
   async function output(kind,suffix,make){
@@ -801,7 +976,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   $('saveDraft').onclick=()=>output('draft','.gatecar.json',()=>envelope(doc));
   $('loadDraft').onclick=()=>{menusOff();$('draftFile').click();};
   $('draftFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>2*1024*1024)throw Error('工程文件不能超过 2 MB。');const d=clean(JSON.parse(await f.text()));openDoc(d);notify('工程已打开。');}catch(err){notify(err instanceof SyntaxError?'文件不是有效的 JSON。':err.message,true);}finally{e.target.value='';}};
-  $('exportTrack').onclick=()=>output('track','.track.json',()=>M.exportTrack(doc.pieces,doc.name));
+  $('exportTrack').onclick=()=>output('track','.track.json',()=>M.exportTrack(doc.pieces,doc.name,doc.launch));
   $('exportPng').onclick=async()=>{
     if(exportingPng||!doc.pieces.length)return;
     exportingPng=true;$('exportPng').disabled=true;
@@ -844,7 +1019,8 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     const button=$('freePreviewButton');button.disabled=true;
     try{
       if(gesture)finishGesture({pointerId:gesture.id},true);
-      const preview=await import('./free-preview.js?v=3');preview.openPreview(doc,visitSimulator,draftPng);
+      const preview=await import('./free-preview.js?v=4');
+      preview.openPreview(doc,visitSimulator,draftPng,analysis.zebraStart??doc.pieces[0]);
     }catch(err){notify('无法打开视觉预览。'+err.message,true);}
     finally{button.disabled=false;if($('freePreview').open)$('previewClose').focus({preventScroll:true});}
   };
@@ -859,7 +1035,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   $('tryTrack').onclick=async()=>{
     if(trialBusy||!analysis.closed)return;trialBusy=true;$('tryTrack').disabled=true;
     statusText('正在把这张闭合赛道送到仿真器…');
-    try{const track=M.exportTrack(doc.pieces,doc.name),base=await serviceBase();draftMark();await files.flush();
+    try{const track=M.exportTrack(doc.pieces,doc.name,doc.launch),base=await serviceBase();draftMark();await files.flush();
       const response=await fetch(base+'/api/editor/course',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(track),signal:AbortSignal.timeout(10000)});
       const payload=await response.json().catch(()=>({}));if(!response.ok||typeof payload.url!=='string')throw Error(payload.error||'试跑服务未就绪，请重新打开地图编辑器启动器。');
       const destination=new URL(payload.url,base);if(destination.origin!==base)throw Error('试跑地址与本地仿真服务不一致。');
@@ -868,7 +1044,7 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     finally{trialBusy=false;$('tryTrack').disabled=!analysis.closed;}
   };
   function changeSnapModifier(e){
-    if(e.key!=='Alt'||$('freePreview').open||!(gesture?.kind==='move'&&gesture.lastPoint||pointer&&kind(tool)))return;
+    if(e.key!=='Alt'||$('freePreview').open||!((gesture?.kind==='move'||gesture?.kind==='group')&&gesture.lastPoint||pointer&&kind(tool)))return;
     e.preventDefault();
     if(!e.repeat)refreshSnapping(e.type==='keydown');
   }
@@ -885,10 +1061,11 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     if(!canUsePieceClipboard(e)||tool!=='select'||!window.getSelection()?.isCollapsed)return;
     const fixture=selectedFixture(),piece=selectedPiece();
     if(!piece)return;
-    const data=fixture?{fixture}:{piece};
+    const group=selection.length>1;
+    const data=group?{group:M.selectionBundle(doc.pieces,selection)}:fixture?{fixture}:{piece};
     e.clipboardData.setData('text/plain',clipboardHeader+JSON.stringify(data));
     e.preventDefault();
-    notify('已复制'+(fixture?F.names[fixture.kind]:M.catalog[piece.type].label)+'，按 Ctrl+V 粘贴。');
+    notify('已复制'+(group?` ${selection.length} 项`:fixture?F.names[fixture.kind]:M.catalog[piece.type].label)+'，按 Ctrl+V 粘贴。');
   });
   function pasteRoad(piece,at,hostId){
     const source=doc.pieces.find(p=>p.id===piece.id);
@@ -908,6 +1085,36 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     }
     if(add({...piece,x,y},null,null,true))notify('已粘贴'+M.catalog[piece.type].label+'，可直接拖动副本。');
   }
+  function pasteGroup(raw,at,hostId){
+    if(!raw||!Array.isArray(raw.roads)||raw.roads.length>M.MAX_PIECES||!Array.isArray(raw.fixtures))throw Error('组合元件数据无效。');
+    const roads=raw.roads.map(p=>M.makePiece(p.type,p));
+    const fixtures=raw.fixtures.map(item=>{
+      if(!item||![item.x,item.y,item.heading].every(Number.isFinite))throw Error('组合设施的位置或朝向无效。');
+      return {...item,feature:M.readFeature(item.feature)};
+    });
+    const anchor=roads[0]||fixtures[0];
+    if(!anchor)throw Error('组合中没有可粘贴的元件。');
+    const onSource=roads.some(p=>p.id===hostId&&doc.pieces.some(q=>q.id===p.id&&q.x===p.x&&q.y===p.y));
+    let position=at&&!onSource?at:anchor;
+    if(!at){
+      const {w,h}=size();
+      if(Math.abs(anchor.x-view.cx)>view.w/2||Math.abs(anchor.y-view.cy)>view.w*h/w/2)position={x:view.cx,y:view.cy};
+    }
+    let {x,y}=position;
+    const a=anchor.heading*rad;
+    if(roads.length){
+      const step=Math.max(M.ROAD_WIDTH+.08,metre()*20);
+      while(doc.pieces.some(p=>p.type===anchor.type&&p.heading===anchor.heading&&Math.hypot(x-p.x,y-p.y)<1e-6)){
+        x+=step*(Math.cos(a)+Math.sin(a));y+=step*(Math.sin(a)-Math.cos(a));
+      }
+    }else if(Math.hypot(x-anchor.x,y-anchor.y)<.05){
+      // Keep loose facilities on the same road for a paste at their original position.
+      const step=1.25;
+      x+=step*Math.cos(a);y+=step*Math.sin(a);
+    }
+    commitGroup(M.translateBundle(doc.pieces,{roads,fixtures},x-anchor.x,y-anchor.y,uid));
+    notify(`已粘贴 ${selection.length} 项，可拖动这一组副本。`);
+  }
   document.addEventListener('paste',e=>{
     if(!canUsePieceClipboard(e))return;
     const text=e.clipboardData.getData('text/plain');
@@ -917,55 +1124,66 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
       const data=JSON.parse(text.slice(clipboardHeader.length));
       const at=boardCursor&&overBoard(boardCursor)?coords(boardCursor):null;
       const hostId=at&&hitHost(document.elementFromPoint(boardCursor.clientX,boardCursor.clientY));
-      if(data.piece){
+      if(data.group){
+        pasteGroup(data.group,at,hostId);
+      }else if(data.piece){
         const piece=M.makePiece(data.piece.type,data.piece);
         pasteRoad(piece,at,hostId);
       }else{
         const fixture=M.readFeature(data.fixture);
         const settings=fixture.kind==='brick'?{offset:fixture.offset}:
-          Object.fromEntries(Object.keys(M.featureDefaults.ramp).map(k=>[k,fixture[k]]));
+          Object.fromEntries(Object.keys(M.featureDefaults[fixture.kind]).map(k=>[k,fixture[k]]));
         setTool(fixture.kind,settings);
         if(at&&hostId&&commitFixture(at,null,hostId))return;
         statusText('点目标白道放下'+F.names[fixture.kind]+'副本，按 Esc 取消。');
       }
     }catch(err){notify(err.message,true);}
   });
-  function chooseMirroredTool(piece){
-    defaults[piece.type]={...defaults[tool],radius:piece.radius,angle:piece.angle};
-    tool=piece.type;
-    if(copiedFeatures)copiedFeatures=piece.features;
+  function applyToolTurn(turn){
+    const piece=turn.piece;
+    if(turn.joint){
+      defaults[piece.type]={...defaults[tool],radius:piece.radius,angle:piece.angle};
+      tool=piece.type;
+      if(copiedFeatures)copiedFeatures=piece.features;
+    }else defaults[tool].heading=piece.heading;
   }
-  function flipActiveCurve(repeat){
+  function turnActiveSnap(angle,quarterTurn,repeat){
     if(panKey)return false;
     if(gesture?.kind==='move'){
       const g=gesture;
-      if(!isBend(g.preview?.type)||!(g.joint||g.alignment))return false;
+      if(!g.preview)return false;
+      const at=coords(g.lastPoint);
+      const previous=holdTurn(g.turn,at,g.lastPoint.altKey)?g.turn:null;
+      const turn=turnAtSnap(g.preview,g.joint,g.alignment,at,angle,quarterTurn,previous);
+      if(!turn)return false;
       if(repeat)return true;
-      const piece=mirrorSnappedCurve(g.preview,g.joint,g.alignment);
-      g.flip={piece,at:coords(g.lastPoint),joint:g.joint};
+      g.turn={...turn,at};
       updateMove(g,g.lastPoint);draw();return true;
     }
     if(gesture&&gesture.kind!=='place')return false;
-    if(isBend(tool)&&ghost&&pointer){
-      if(!(ghostJoint||ghostAlignment))return false;
+    if(kind(tool)&&ghost&&pointer){
+      const previous=holdTurn(placementTurn,pointer,pointer.alt)?placementTurn:null;
+      const turn=turnAtSnap(ghost,ghostJoint,ghostAlignment,pointer,angle,quarterTurn,previous);
+      if(!turn)return false;
       if(repeat)return true;
-      const piece=mirrorSnappedCurve(ghost,ghostJoint,ghostAlignment);
-      placementFlip={piece,at:pointer,joint:ghostJoint};
-      chooseMirroredTool(piece);refreshGhost();renderUI();draw();return true;
+      placementTurn={...turn,at:pointer};
+      applyToolTurn(turn);refreshGhost();renderUI();draw();return true;
     }
-    if(gesture||paletteDrag||selectedFixture())return false;
+    if(gesture||paletteDrag||selectedFixture()||tool==='select'&&selection.length>1)return false;
     const current=selectedPiece();
-    if(!isBend(current?.type)||(tool!=='select'&&!(tool===current.type&&lastPlacement?.piece===current)))return false;
+    if(!current||(tool!=='select'&&!(tool===current.type&&lastPlacement?.piece===current)))return false;
     const joined=analysis.connections.flatMap(({a,b})=>[a,b]).filter(p=>p.pieceId===current.id);
-    const last=lastPlacement?.piece===current?lastPlacement:null,alignment=last?.alignment;
-    if(!joined.length&&!alignment)return false;
-    if(repeat)return true;
+    const last=lastPlacement?.piece===current?lastPlacement:null;
     const source=joined.find(p=>p.key===(last?.anchorKey??'in'))??joined[0];
-    const piece=mirrorSnappedCurve(current,source?{source}:null,alignment);
-    changeRoad(current,piece);
-    lastPlacement={piece,alignment,anchorKey:source?.key};
-    if(kind(tool)){chooseMirroredTool(piece);renderUI();}
-    if(joined.length===2)notify(`已绕${source.key==='in'?'入口':'出口'}翻向，另一端原接头已打开。Ctrl+Z 可撤销。`);
+    const alignment=source?null:last?.alignment??alignPiece(current,false,null,1e-8);
+    const turn=turnAtSnap(current,source?{source}:null,alignment,boardCursor?coords(boardCursor):current,
+      angle,quarterTurn,last?.anchorKey?{pivotKey:last.anchorKey}:null);
+    if(!turn)return false;
+    if(repeat)return true;
+    changeRoad(current,turn.piece);
+    lastPlacement={piece:turn.piece,alignment:turn.alignment,anchorKey:turn.pivotKey??source?.key};
+    if(kind(tool)){applyToolTurn(turn);renderUI();}
+    if(!quarterTurn&&joined.length===2)notify(`已绕${source.key==='in'?'入口':'出口'}翻向，另一端原接头已打开。Ctrl+Z 可撤销。`);
     return true;
   }
   window.addEventListener('keydown',e=>{
@@ -973,9 +1191,22 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     const mod=e.ctrlKey||e.metaKey,key=e.key.toLowerCase(),editing=e.target instanceof Element&&e.target.closest('input:not([type=checkbox]),textarea,select,[contenteditable=true]');
     if(key==='escape'&&!e.isComposing){e.preventDefault();cancelSelection();return;}
     if(editing||e.isComposing)return;
-    if(!mod&&!e.altKey&&!e.shiftKey&&key==='r'){
+    if(!mod&&!e.altKey&&['q','e','r'].includes(key)){
+      const quarterTurn=key!=='r';
+      const angle=key==='e'||(key==='r'&&e.shiftKey)?-90:90;
+      if(quarterTurn&&e.repeat){e.preventDefault();return;}
       try{
-        if(flipActiveCurve(e.repeat)){e.preventDefault();return;}
+        if(turnActiveSnap(angle,quarterTurn,e.repeat)){e.preventDefault();return;}
+        if(quarterTurn){
+          if(gesture||paletteDrag||panKey)return;
+          if(tool==='select'&&selection.length>1){
+            e.preventDefault();const bundle=M.selectionBundle(doc.pieces,selection);
+            commitGroup(M.rotateBundle(doc.pieces,bundle,angle),bundle.fixtures);
+          }else if(kind(tool)){
+            e.preventDefault();rotate(angle);
+          }
+          return;
+        }
       }catch(err){e.preventDefault();notify(err.message,true);return;}
     }
     if(gesture||paletteDrag)return;
@@ -983,13 +1214,19 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
     if(mod&&key==='y'){e.preventDefault();redo();return;}
     if(mod&&key==='s'){e.preventDefault();$('saveDraft').click();return;}
     if(mod||e.altKey)return;
-    if(key===' '){if(e.target.closest('button,summary,a'))return;e.preventDefault();panKey=true;ghost=null;draw();return;}
+    if(key===' '){if(e.target.closest('button,summary,a,input[type=checkbox]'))return;e.preventDefault();panKey=true;ghost=null;draw();return;}
     if(key==='r'){e.preventDefault();rotate(e.shiftKey?-15:15);}
     else if(key==='v')setTool('select');else if(key==='h')setTool('pan');else if(key==='f')fit();
     else if((key==='delete'||key==='backspace')&&tool==='select'&&selectedPiece()){e.preventDefault();removeSelected();}
-    else if(key.startsWith('arrow')&&tool==='select'&&selectedPiece()&&!selectedFixture()){
+    else if(key.startsWith('arrow')&&tool==='select'&&selectedPiece()&&(selection.length>1||!selectedFixture())){
       const d=({arrowup:[0,1],arrowdown:[0,-1],arrowleft:[-1,0],arrowright:[1,0]})[key];if(!d)return;e.preventDefault();
-      const p=selectedPiece(),step=e.shiftKey?.25:.05;try{const q=M.makePiece(p.type,{...p,x:p.x+d[0]*step,y:p.y+d[1]*step});changeRoad(p,q);}catch(err){notify(err.message,true);}
+      const p=selectedPiece(),step=e.shiftKey?.25:.05,dx=d[0]*step,dy=d[1]*step;
+      try{
+        if(selection.length>1){
+          const bundle=M.selectionBundle(doc.pieces,selection);
+          commitGroup(M.translateBundle(doc.pieces,bundle,dx,dy),bundle.fixtures);
+        }else changeRoad(p,M.makePiece(p.type,{...p,x:p.x+dx,y:p.y+dy}));
+      }catch(err){notify(err.message,true);}
     }
   });
   window.addEventListener('keyup',e=>{if(!$('freePreview').open&&e.key===' '){panKey=false;refreshGhost();draw();}});
@@ -1000,6 +1237,6 @@ holder.innerHTML=`<div class="selected-lead">${glyph(p.type,p.side)}<div><small>
   buildPalette();renderUI();fit();new ResizeObserver(schedule).observe(board);
   $('saveState').textContent='读取草稿…';
   void files.open().then(saved=>{
-    if(saved){doc=clean(saved);analysis=M.analyze(doc.pieces);renderUI();fit();}
+    if(saved){doc=clean(saved);analysis=M.analyze(doc.pieces,doc.launch);renderUI();fit();}
   }).finally(()=>{for(const section of sections)section.inert=false;board.dataset.ready='true';});
 })();

@@ -1,4 +1,4 @@
-import {TRACK_BLUE} from './pvc-scene.js';
+import {TRACK_BLUE,zebraOffsets} from './pvc-scene.js';
 
 const ROAD = '#f5f5f7';
 const LONG_EDGE = 2048;
@@ -60,10 +60,16 @@ function drawCentreline(ctx, map, settings, width) {
 
 function drawFeatures(ctx, map) {
   for (const f of map.features ?? []) {
-    if (!['ramp', 'brick', 'obstacle'].includes(f.kind)) continue;
+    if (!['ramp', 'brick', 'obstacle', 'zebra'].includes(f.kind)) continue;
     ctx.save();
     ctx.translate(...f.centre);
     ctx.rotate(f.heading ?? 0);
+    if (f.kind === 'zebra') {
+      ctx.fillStyle = f.color;
+      for (const offset of zebraOffsets(f)) ctx.fillRect(-f.length/2,offset-f.stripe_width/2,f.length,f.stripe_width);
+      ctx.restore();
+      continue;
+    }
     if (f.kind === 'ramp') {
       const gradient = ctx.createLinearGradient(-f.length / 2, 0, f.length / 2, 0);
       const run = (f.length - (f.platform ?? 0)) / (2 * f.length);

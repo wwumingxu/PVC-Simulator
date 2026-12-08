@@ -205,38 +205,47 @@ class RingVisits:
         self.next_probe=[0]*laps
         self.out_of_order=[False]*laps
         self.gate_side=[None]*laps
-        if self.twins:
-            first=self.twins[0]['first']
-            self.gate=course.points[first]
-            self.axis=course.points[self.twins[0]['first']+1]-self.gate
-            self.axis=self.axis/np.linalg.norm(self.axis)
+        self.twin_gates=[]
+        for left in self.twins[::2]:
+            first=left['first']
+            gate=course.points[first]
+            axis=course.points[first+1]-gate
+            self.twin_gates.append((gate,axis/np.linalg.norm(axis)))
 
     def twin_status(self,lap):
         if not self.twins:return None
         lap=max(0,min(lap,len(self.next_probe)-1))
-        return ('顺序错误：先进入了右环' if self.out_of_order[lap] else
-                ('待绕左环','左环完成 · 待绕右环','已按左→右完成')[self.next_probe[lap]//8])
+        if self.out_of_order[lap]:return '顺序错误：先进入了右环'
+        idx=self.next_probe[lap]
+        if idx==len(self.twins_xy):return '已按左→右完成'
+        status='待绕左环' if idx%16<8 else '左环完成 · 待绕右环'
+        return f'第 {idx//16+1} 处 · {status}' if len(self.twin_gates)>1 else status
 
     def record(self,x,y,lap):
         if 0<=lap<len(self.seen):
             delta = self.probes-[x,y]
             self.seen[lap] |= np.sum(delta*delta,axis=2) < self.radius2
-            if self.twins:
-                idx=self.next_probe[lap];p=np.array([x,y])
-                prev=self.gate_side[lap];side=float((p-self.gate)@self.axis)
+            idx=self.next_probe[lap]
+            if idx<len(self.twins_xy):
+                pair,offset=divmod(idx,16)
+                gate,axis=self.twin_gates[pair]
+                p=np.array([x,y])
+                prev=self.gate_side[lap];side=float((p-gate)@axis)
                 self.gate_side[lap]=side
-                if idx<8 and not self.out_of_order[lap] and np.any(np.sum((self.twins_xy[10:13]-p)**2,axis=1)<self.radius2):
+                start=16*pair
+                if offset<8 and not self.out_of_order[lap] and np.any(np.sum((self.twins_xy[start+10:start+13]-p)**2,axis=1)<self.radius2):
                     self.out_of_order[lap]=True
                     return '八字环顺序错误：左环未完成即进入右环'
                 across=prev is not None and prev<0<=side
-                if idx<16 and (idx%8!=7 or across) and np.sum((self.twins_xy[idx]-p)**2)<self.radius2:
+                if (offset%8!=7 or across) and np.sum((self.twins_xy[idx]-p)**2)<self.radius2:
                     self.next_probe[lap]+=1
-                    if idx in (7,15):return '完成八字'+('左环' if idx==7 else '右环')
+                    if offset==15:self.gate_side[lap]=None
+                    if offset in (7,15):return '完成八字'+('左环' if offset==7 else '右环')
 
     def missing(self):
         missing=[name for j,name in enumerate(self.names) if not self.seen[:,j,:].all()]
         if self.twins:
-            for end,e in zip((8,16),self.twins):
-                if min(self.next_probe)<end and e['name'] not in missing:missing.append(e['name'])
+            for i,e in enumerate(self.twins,1):
+                if min(self.next_probe)<8*i and e['name'] not in missing:missing.append(e['name'])
             if any(self.out_of_order):missing.append('八字环须先左后右')
         return missing

@@ -126,6 +126,8 @@ class TrackCamera:
             gx=x+p[:,:,0]*cs-p[:,:,1]*sn;gy=y+p[:,:,0]*sn+p[:,:,1]*cs
             ox,oy,oz=x+.145*cs,y+.145*sn,c['camera_h']
         visible=self.course.is_road(np.stack([gx,gy],axis=2),c['road_width'],c['gap_length'])
+        if self.terrain.zebras:
+            self.terrain.paint_zebras(visible,gx,gy)
         for brick in self.bricks:
             brick.obscure(visible,gx,gy,ox,oy,oz,surface_z)
         mask=np.where(visible,240,24).astype(np.uint8)
@@ -199,7 +201,7 @@ class Simulation(TrackCamera):
             self.local_end_progress=g['progress']+1.0
         self.fields=[RectangularGate(*g['centre'],c['gate_width'],c['gate_height'],c['gate_ampere_turns'],heading=g['heading']) for g in self.gates]
         self.field=self.fields[0] if self.fields else None
-        self.progress,self.road_distance,self.route_index=self.course.locate([self.x,self.y]);self.start_progress=self.progress;self.element_label='直道';self.element_code=0
+        self.progress,self.road_distance,self.route_index=self.course.locate_start([self.x,self.y]);self.start_progress=self.progress;self.element_label='直道';self.element_code=0
         self.route_audit=OrderedRoute(self.course,self.start_progress,int(c['laps']),c['road_width'],self.x,self.y) if scored_vision and c['vision_elements'] else None
         self.route_departure_t=None
         self.core.reset(c)

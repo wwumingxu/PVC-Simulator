@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {GLTFLoader} from '/vendor/GLTFLoader.js';
 import {OrbitControls} from '/vendor/OrbitControls.js';
-import {buildPvcTrack,TRACK_BLUE} from '/pvc-scene.js';
+import {buildPvcTrack,TRACK_BLUE,zebraOffsets} from '/pvc-scene.js';
 
 const $=id=>document.getElementById(id);
 const ns='http://www.w3.org/2000/svg';
@@ -49,8 +49,16 @@ function createPlan(onPlace){
     }
     for(const f of map.features){
       const [x,y]=f.centre;
+      const transform=`translate(${x} ${-y}) rotate(${-f.heading*180/Math.PI})`;
+      if(f.kind==='zebra'){
+        const tape=svg('g',{transform,fill:f.color});
+        for(const offset of zebraOffsets(f))
+          tape.append(svg('rect',{x:-f.length/2,y:offset-f.stripe_width/2,width:f.length,height:f.stripe_width}));
+        plan.append(tape);
+        continue;
+      }
       plan.append(svg('rect',{x:-f.length/2,y:-f.width/2,width:f.length,height:f.width,
-        transform:`translate(${x} ${-y}) rotate(${-f.heading*180/Math.PI})`,fill:f.color||'#bdd2ca'}));
+        transform,fill:f.color||'#bdd2ca'}));
     }
     plan.append(marker);
   }

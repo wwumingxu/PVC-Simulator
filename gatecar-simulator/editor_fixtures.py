@@ -16,13 +16,13 @@ EPS = 1e-6  # metre tolerance for exported floating-point geometry
 def _numeric(row, key):
     n = row.get(key)
     if type(n) not in (int, float) or not -1e308 <= n <= 1e308:
-        raise ValueError('坡道或红砖参数必须是有限的数值')
+        raise ValueError('设施参数必须是有限的数值')
     return float(n)
 
 
 def placement(raw, index_key, part_count):
     """Common schema for a draft's local part or an exported route primitive."""
-    if not isinstance(raw, dict) or raw.get('kind') not in ('ramp', 'brick'):
+    if not isinstance(raw, dict) or raw.get('kind') not in ('ramp', 'brick', 'zebra'):
         raise ValueError('不支持的赛道设施类型')
     i = raw.get(index_key)
     if type(i) is not int or not 0 <= i < part_count:
@@ -34,18 +34,18 @@ def placement(raw, index_key, part_count):
     if item['kind'] == 'ramp':
         item.update((k, _numeric(raw, k)) for k in ('height', 'angle', 'radius', 'platform'))
         rounded_ramp_length(item['height'], item['angle'], item['radius'], item['platform'])
-    else:
+    elif item['kind'] == 'brick':
         item['offset'] = _numeric(raw, 'offset')
     return item
 
 
-def _length(p):
+def primitive_length(p):
     if p['kind'] == 'line':
         return math.dist(p['a'], p['b'])
     return abs(math.radians(p['end_deg'] - p['start_deg'])) * p['radius']
 
 
-def _frame(p, along):
+def primitive_pose(p, along):
     if p['kind'] == 'line':
         dx, dy = (b - a for a, b in zip(p['a'], p['b']))
         heading = math.atan2(dy, dx)
@@ -59,7 +59,12 @@ def _frame(p, along):
 
 
 def fixture_geometry(p, item, width):
-    x, y, heading = _frame(p, item['along'])
+    x, y, heading = primitive_pose(p, item['along'])
+    if item['kind'] == 'zebra':
+        count, stripe_width, gap = 9, .025, .025
+        return dict(kind='zebra', name='发车斑马线', centre=[x,y], heading=heading, length=.10,
+                    width=count*stripe_width+(count-1)*gap, stripe_count=count, stripe_width=stripe_width,
+                    gap=gap, color='#141414'), None
     if item['kind'] == 'brick':
         offset = item['offset']
         centre = [x - math.sin(heading) * offset, y + math.cos(heading) * offset]
@@ -100,7 +105,7 @@ def checked_fixtures(raw, primitives, width):
     if not raw:
         return []
     items = [placement(row, 'primitive', len(primitives)) for row in raw]
-    lengths = [_length(p) for p in primitives]
+    lengths = [primitive_length(p) for p in primitives]
     starts = list(accumulate(lengths, initial=0.))
     route = road = None
     if any(item['kind'] == 'brick' for item in items):
@@ -117,10 +122,10 @@ def checked_fixtures(raw, primitives, width):
         feature, brick = fixture_geometry(primitives[i], item, width)
         if brick is None:
             if primitives[i]['kind'] != 'line' or primitives[i]['element'] != '直道':
-                raise ValueError('坡道只可放在直道上')
+                raise ValueError(f"{feature['name']}只可放在直道上")
             half = feature['length']/2
             if along - half < -EPS or along + half > lengths[i] + EPS:
-                raise ValueError('整座坡道必须放在同一段直道内')
+                raise ValueError(f"{feature['name']}必须完整放在同一段直道内")
         foot = _footprint(feature)
         if brick is not None:
             if not road.covers(foot) or route.distance(foot) < .10 - EPS:
@@ -145,5 +150,5 @@ def checked_fixtures(raw, primitives, width):
         for i, foot in enumerate(occupied):
             for j in tree.query(foot):
                 if j < i and foot.buffer(-EPS).intersects(occupied[j]):
-                    raise ValueError('坡道和红砖的占地不能重叠')
+                    raise ValueError('赛道设施的占地不能重叠')
     return items

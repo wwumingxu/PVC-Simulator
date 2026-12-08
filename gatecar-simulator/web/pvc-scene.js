@@ -1,5 +1,10 @@
 export const TRACK_BLUE = '#374373';
 
+export function zebraOffsets(mark) {
+ const pitch=mark.stripe_width+mark.gap, middle=(mark.stripe_count-1)/2;
+ return Array.from({length:mark.stripe_count},(_,i)=>(i-middle)*pitch);
+}
+
 export function buildPvcTrack(THREE,platform,roadGroup,courseData,colored){
  const {source}=courseData,[w,h]=source.board_m,[cx,cy]=source.board_centre_m??[w/2,h/2];
  const polygons=courseData.road_polygons??[courseData.road_polygon];
@@ -29,6 +34,16 @@ export function buildPvcTrack(THREE,platform,roadGroup,courseData,colored){
    const brick=new THREE.Mesh(new THREE.BoxGeometry(b.length,b.height,b.width),new THREE.MeshStandardMaterial({color:b.color,roughness:1}));
    brick.position.set(b.centre[0],.003+b.height/2,-b.centre[1]);brick.rotation.y=b.heading;
    roadGroup.add(brick);
+ }else if(b.kind==='zebra'){
+   const vertices=[],l=b.length/2;
+   for(const offset of zebraOffsets(b)){
+     const z0=-offset-b.stripe_width/2,z1=-offset+b.stripe_width/2;
+     vertices.push(-l,0,z1, l,0,z1, l,0,z0, -l,0,z1, l,0,z0, -l,0,z0);
+   }
+   const geometry=new THREE.BufferGeometry();
+   geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+   const tape=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:b.color}));
+   tape.rotation.y=b.heading;tape.position.set(b.centre[0],.004,-b.centre[1]);roadGroup.add(tape);
  }else if(b.kind==='ramp' && b.section){
    const face=new THREE.Shape(b.section.map(([station,height])=>new THREE.Vector2(station,height)));
    face.closePath();

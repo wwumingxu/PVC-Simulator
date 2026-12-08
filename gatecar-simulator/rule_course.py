@@ -69,8 +69,6 @@ def _arc(a,center,turn):
 @lru_cache(maxsize=24)
 def _geometry(kind,rotate_deg,offset,mirror,start_edge):
     spec=_LAYOUTS[kind];r=spec['bend']
-    if sum(side==0 for _,_,side,_ in spec['rings'])>1:
-        raise ValueError('一张规则赛道至多有一处八字环岛')
     heading=math.radians(spec['angle']+rotate_deg);cs,sn=math.cos(heading),math.sin(heading)
     rotate=np.array([[cs,-sn],[sn,cs]])
     verts=(np.asarray(spec['vertices'],dtype=float)*[1,-1 if mirror else 1])@rotate.T

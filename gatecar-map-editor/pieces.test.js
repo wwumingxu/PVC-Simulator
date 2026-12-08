@@ -152,6 +152,209 @@ function attach(pieces,kind,point,opts={}) {
   return feature;
 }
 
+test('a selection moves or copies attached facilities and preserves order, parameters and joints',()=>{
+  const pieces=G.example('oval');
+  const host=pieces[0],bend=pieces[1];
+  const zebra=attach(pieces,'zebra',{x:.3,y:0});
+  const ramp=attach(pieces,'ramp',{x:1.8,y:0},{height:.1,angle:16,radius:.13,platform:.34});
+  const saved=structuredClone(pieces);
+  const bundle=G.selectionBundle(pieces,[{pieceId:bend.id},{pieceId:host.id,featureId:zebra.id},{pieceId:host.id}]);
+  assert.deepEqual(bundle.roads.map(p=>p.id),[host.id,bend.id]);
+  assert.equal(bundle.fixtures.length,0);
+  const moved=G.translateBundle(pieces,bundle,4,6);
+  assert.deepEqual(moved.pieces.map(p=>p.id),pieces.map(p=>p.id));
+  let n=0;
+  const copied=G.translateBundle(pieces,bundle,4,6,()=>`clone${++n}`);
+  assert.deepEqual(copied.selection,[{pieceId:'clone1'},{pieceId:'clone2'}]);
+  for(const [a,b] of [[moved.pieces[0],moved.pieces[1]],[copied.pieces[4],copied.pieces[5]]]) {
+    assert.deepEqual(a,{...host,id:a.id,x:host.x+4,y:host.y+6});
+    assert.deepEqual(b,{...bend,id:b.id,x:bend.x+4,y:bend.y+6});
+    assert.deepEqual(a.features,[zebra,ramp]);
+    assert.notEqual(a.features[0],zebra);
+    approx(at(a,'out').x,at(b,'in').x);approx(at(a,'out').y,at(b,'in').y);
+  }
+  assert.deepEqual(pieces,saved);
+});
+
+test('a group quarter-turn is rigid, reversible and keeps the same attachment parameters',()=>{
+  const pieces=G.example('oval'),road=pieces[0],bend=pieces[1];
+  attach(pieces,'ramp',{x:1.8,y:0},{height:.1,angle:16,radius:.13,platform:.34});
+  const saved=structuredClone(pieces),selection=[{pieceId:road.id},{pieceId:bend.id}];
+  const rotate=(rows,angle)=>G.rotateBundle(rows,G.selectionBundle(rows,selection),angle);
+  const cx=(road.x+bend.x)/2,cy=(road.y+bend.y)/2;
+  for(const sign of [1,-1]){
+    const {pieces:turned,selection:next}=rotate(pieces,sign*90);
+    assert.deepEqual(next,selection);
+    for(const [i,original] of [road,bend].entries()){
+      approx(turned[i].x,cx-sign*(original.y-cy));approx(turned[i].y,cy+sign*(original.x-cx));
+      approx(angleDiff(turned[i].heading,original.heading+sign*90),0);
+      assert.deepEqual(turned[i].features,original.features);
+    }
+    approx(at(turned[0],'out').x,at(turned[1],'in').x);approx(at(turned[0],'out').y,at(turned[1],'in').y);
+    assert.equal(turned[2],pieces[2]);assert.equal(turned[3],pieces[3]);
+    const back=rotate(turned,-sign*90).pieces;
+    let four=turned;
+    for(let n=1;n<4;n++)four=rotate(four,sign*90).pieces;
+    for(const rows of [back,four])for(const [i,p] of rows.entries()){
+      approx(p.x,pieces[i].x);approx(p.y,pieces[i].y);approx(p.heading,pieces[i].heading);
+    }
+  }
+  assert.deepEqual(pieces,saved);
+});
+
+test('rotating loose facilities preserves their world pose on valid roads or rejects the entire change',()=>{
+  const origin=G.makePiece('straight',{id:'east',x:-2,y:0,length:4});
+  const north=G.makePiece('straight',{id:'north',x:0,y:-2,length:4,heading:90});
+  const curve=G.makePiece('curve-right',{id:'curve',x:0,y:-1,heading:23,radius:.9});
+  const pieces=[origin,north,curve];
+  const ramp=attach(pieces,'ramp',{x:1,y:0},{height:.07,angle:14,radius:.14,platform:.2});
+  // The ramp starts on a horizontal road. Its group pivot with the bend is (.5,-.5).
+  // Turning right puts it at (1,-1), where the original horizontal support is too far away.
+  const loose={pieceId:origin.id,featureId:ramp.id},mixed=[loose,{pieceId:curve.id}];
+  const snapshot=structuredClone(pieces);
+  assert.throws(()=>G.rotateBundle(pieces,G.selectionBundle(pieces,mixed),-90),/设施的位置或朝向/);
+  assert.deepEqual(pieces,snapshot);
+  // Turning left puts the ramp precisely at (0,0), at the intersection of both roads.
+  // Only the northbound road has the rotated heading.
+  const out=G.rotateBundle(pieces,G.selectionBundle(pieces,mixed),90);
+  assert.deepEqual(out.selection,[{pieceId:curve.id},{pieceId:north.id,featureId:ramp.id}]);
+  const placed=out.pieces[1].features[0];
+  assert.deepEqual(placed,{...ramp,along:2});
+  const pose=G.featurePose(out.pieces[1],placed);
+  approx(pose.x,0);approx(pose.y,0);approx(pose.heading,90);
+  approx(out.pieces[2].x,1);approx(out.pieces[2].y,-1);approx(out.pieces[2].heading,113);
+  assert.deepEqual(out.pieces[0].features,[]);
+  assert.deepEqual(pieces,snapshot);
+});
+
+test('mixed selections reattach independent fixtures to the destination road as a unit',()=>{
+  const host=G.makePiece('straight',{id:'from',length:5}),dest=G.makePiece('straight',{id:'to',length:5,y:4});
+  const curve=G.makePiece('curve-right',{id:'curve',x:8,y:3,angle:65,radius:1.3,heading:21});
+  const pieces=[curve,host,dest];
+  const ramp=attach(pieces,'ramp',{x:1,y:0},{height:.07,angle:14,radius:.14,platform:.2});
+  const brick=attach(pieces,'brick',{x:3,y:-.16});
+  const bundle=G.selectionBundle(pieces,[{pieceId:curve.id},...[ramp,brick].map(f=>({pieceId:host.id,featureId:f.id}))]);
+  const saved=structuredClone(pieces);
+  for(const copy of [false,true]){
+    const {pieces:out,selection}=G.translateBundle(pieces,bundle,.5,4.03,copy?()=>'new-curve':undefined);
+    const shifted=out.find(p=>p.id===(copy?'new-curve':'curve'));
+    approx(shifted.x,curve.x+.5);approx(shifted.y,curve.y+4);
+    assert.equal(shifted.heading,curve.heading);
+    assert.deepEqual(out[1].features,copy?host.features:[]);
+    const incoming=out[2].features;
+    assert.equal(incoming.length,2);
+    for(const [i,ref] of [ramp,brick].entries()){
+      assert.deepEqual(incoming[i],{...ref,id:incoming[i].id,along:ref.along+.5});
+      assert.deepEqual(selection[i+1],{pieceId:dest.id,featureId:incoming[i].id});
+    }
+  }
+  assert.throws(()=>G.translateBundle(pieces,bundle,.5,8),/直道/);
+  assert.deepEqual(pieces,saved);
+});
+
+test('mixed move validates facilities against the final translated road geometry',()=>{
+  const straight=(id,x,y=0)=>G.makePiece('straight',{id,x,y,length:2});
+  const pieces=[straight('road',0),straight('old-support',2),straight('new-support',2,-2),
+    straight('from',0,10),straight('to',0,12)];
+  attach(pieces,'brick',{x:1.98,y:.16},{pieceId:'road'});
+  const zebra=attach(pieces,'zebra',{x:.8,y:10});
+  const selection=[{pieceId:'old-support'},{pieceId:'new-support'},{pieceId:'from',featureId:zebra.id}];
+  const result=G.translateBundle(pieces,G.selectionBundle(pieces,selection),0,2);
+  assert.deepEqual(G.featureProblems(result.pieces),[]);
+  assert.deepEqual(result.pieces[4].features,[zebra]);
+});
+
+test('a rejected group does not leave a partial copy or remove an original fixture',()=>{
+  const host=G.makePiece('straight',{id:'from',length:6});
+  const dest=G.makePiece('straight',{id:'to',length:6,y:3});
+  const ring=G.makePiece('figure8',{id:'eight',x:10});
+  const pieces=[host,dest,ring];
+  const first=attach(pieces,'zebra',{x:.5,y:0}),second=attach(pieces,'zebra',{x:2,y:0});
+  attach(pieces,'ramp',{x:2,y:3});
+  const pair=[first,second].map(f=>({pieceId:host.id,featureId:f.id}));
+  const saved=structuredClone(pieces);
+  for(const copy of [false,true]){
+    assert.throws(()=>G.translateBundle(pieces,G.selectionBundle(pieces,pair),0,3,copy?()=>'duplicate':undefined),/重叠/);
+    assert.deepEqual(pieces,saved);
+  }
+  assert.throws(()=>G.translateBundle(pieces,G.selectionBundle(pieces,[{pieceId:ring.id},...pair]),0,3,()=>'duplicate'),/重叠/);
+  assert.deepEqual(pieces,saved);
+});
+
+test('start stripes are centred black tape on a straight and short approaches still export',()=>{
+  const lap=G.example('oval'),host=lap[0],plainTrack=G.exportTrack(lap);
+  assert.deepEqual(plainTrack.start,[0,0,0]);assert.equal(G.analyze(lap).zebraStart,undefined);
+  const f=attach(lap,'zebra',{x:0,y:.14},{pieceId:host.id});
+  assert.deepEqual(f,{id:'f1',kind:'zebra',part:0,along:.05});
+  const geom=G.featurePose(host,f),mark=G.ZEBRA;
+  approx(geom.length,.1);approx(geom.width,.425);approx(geom.y,0);
+  approx(mark.stripeWidth,.025);assert.equal(mark.offsets.length,9);
+  mark.offsets.forEach((center,i)=>approx(center,(i-4)*.05));
+  assert.equal(G.zebraHasApproach(host,f,lap,G.analyze(lap)),false);
+  const track=G.exportTrack(lap);
+  // 0.05 m along the first straight puts the start 0.35 m back on the final arc.
+  const radius=lap.at(-1).radius,turn=.35/radius;
+  approx(track.start[0],-radius*Math.sin(turn));approx(track.start[1],radius*(1-Math.cos(turn)));
+  approx(track.start[2],-turn);
+  assert.deepEqual(track.primitives,plainTrack.primitives);
+  assert.deepEqual(track.objects,[{kind:'zebra',primitive:0,along:.05}]);
+  assert.deepEqual(G.exportTrack(JSON.parse(JSON.stringify(track)).editor.pieces).objects,track.objects);
+  assert.throws(()=>G.placeFeature(lap,'zebra',{x:3.9,y:.9}),/直道/);
+  assert.ok(G.featureProblems([{...host,features:[{...f,along:.01}]}]).length);
+  const approach=G.makePiece('straight',{id:'upstream',x:-.4,length:.4}),chain=[approach,host];
+  assert.ok(G.zebraHasApproach(host,f,chain,G.analyze(chain)));
+  assert.equal(G.analyze(chain).zebraStart,undefined);
+  // The second long straight in an oval can be connected with its outlet first.
+  const back=G.connect(G.makePiece('straight',{id:lap[2].id,length:lap[2].length}),'out',at(lap[1],'out'));
+  lap[2]=back;
+  const reverse=attach(lap,'zebra',{x:.3,y:1.8},{pieceId:back.id}),analysis=G.analyze(lap);
+  const obj=analysis.objects.find(o=>o.primitive===2);
+  approx(obj.along,back.length-reverse.along);assert.ok(G.zebraHasApproach(back,reverse,lap,analysis));
+});
+
+test('an explicit zebra launches at its centre on the selected traversal and survives export',()=>{
+  const lap=G.example('oval');
+  const back=G.connect(G.makePiece('straight',{id:lap[2].id,length:lap[2].length}),'out',at(lap[1],'out'));
+  lap[2]=back;
+  const other=attach(lap,'zebra',{x:1.1,y:0},{pieceId:lap[0].id});
+  const mark=attach(lap,'zebra',{x:.75,y:1.8},{pieceId:back.id});
+  assert.equal(mark.id,other.id); // Identifiers are local to each host.
+  attach(lap,'zebra',{x:2.5,y:1.8},{pieceId:back.id});
+  const selected={mode:'zebra',pieceId:back.id,featureId:mark.id};
+  const open=G.analyze([back],selected);
+  assert.equal(open.closed,false);
+  approx(open.zebraStart.x,.75);approx(open.zebraStart.y,1.8);approx(angleDiff(open.zebraStart.heading,back.heading),0);
+  const track=G.exportTrack(lap,'定点发车',selected);
+  approx(track.start[0],.75);approx(track.start[1],1.8);approx(Math.abs(track.start[2]),Math.PI);
+  assert.deepEqual(track.editor.launch,selected);
+  assert.equal(track.objects[track.launch.object].primitive,2);
+  approx(track.objects[track.launch.object].along,2.25);
+  const {pieces,launch}=JSON.parse(JSON.stringify(track)).editor;
+  assert.deepEqual(G.exportTrack(pieces,'重开',launch).start,track.start);
+  const road=G.exportTrack(pieces,'从道路入口',{mode:'road'});
+  assert.deepEqual(road.start,[0,0,0]);assert.deepEqual(road.launch,{mode:'road'});
+  assert.equal(G.analyze(pieces,road.launch).zebraStart,undefined);
+  approx(G.exportTrack(pieces).start[0],.7);
+  assert.throws(()=>G.exportTrack(lap,'失效选择',{...selected,featureId:'missing'}),/斑马线/);
+});
+
+test('the first stripe in actual travel order sets the spawn on a reverse-traversed straight',()=>{
+  const lap=G.example('oval');
+  const back=G.connect(G.makePiece('straight',{id:lap[2].id,length:lap[2].length}),'out',at(lap[1],'out'));
+  lap[2]=back;
+  attach(lap,'zebra',{x:1,y:1.8},{pieceId:back.id});
+  attach(lap,'zebra',{x:2.4,y:1.8},{pieceId:back.id});
+  const route=G.analyze(lap);
+  approx(route.zebraStart.x,2.8);approx(route.zebraStart.y,1.8);approx(angleDiff(route.zebraStart.heading,180),0);
+  const exported=G.exportTrack(lap);
+  assert.deepEqual(exported.start,[route.zebraStart.x,route.zebraStart.y,radians(route.zebraStart.heading)]);
+  assert.deepEqual(G.exportTrack(JSON.parse(JSON.stringify(exported)).editor.pieces).start,exported.start);
+  // An earlier primitive takes priority even if its mark is farther along its own straight.
+  attach(lap,'zebra',{x:2.6,y:0},{pieceId:lap[0].id});
+  const earlier=G.analyze(lap).zebraStart;
+  approx(earlier.x,2.2);approx(earlier.y,0);approx(earlier.heading,0);
+});
+
 test('ramp fits with four circular fillets, follows its straight and round-trips to the trial route', () => {
   const lap=G.example('oval'),f=attach(lap,'ramp',{x:.05,y:.1},{height:.20,angle:30,radius:.15,platform:.4});
   const length=.4+2*(.20/Math.tan(Math.PI/6)+.30*Math.tan(Math.PI/12));
@@ -441,6 +644,23 @@ test('a reversed single ring and eight still drive full tangent circles with sid
   assert.ok(f.checks.largest_tangent_join_error_deg<1e-8);
 });
 
+test('a course with repeated figure eights keeps each left and right lap through export and copying', () => {
+  const first=G.makePiece('figure8',{id:'first',length:4,radius:.55});
+  const bend=G.makePiece('curve-left',{id:'east',angle:180,radius:2});
+  const east=G.connect(bend,'in',at(first,'out'));
+  const second=G.connect(G.makePiece('figure8',{...first,id:'second'}),'in',at(east,'out'));
+  const west=G.connect({...bend,id:'west'},'in',at(second,'out'));
+  const pieces=[first,east,second,west];
+  const track=G.exportTrack(pieces);
+  assert.deepEqual(track.rings_info.map(r=>[r.piece_id,r.deg]),[
+    ['first',360],['first',-360],['second',360],['second',-360]]);
+  assert.deepEqual(G.exportTrack(JSON.parse(JSON.stringify(track.editor)).pieces),track);
+  const selection=G.selectionBundle(pieces,[{pieceId:first.id},{pieceId:second.id}]);
+  let serial=0;
+  const copies=G.translateBundle(pieces,selection,0,10,()=>'copy'+(++serial)).pieces.slice(pieces.length);
+  assert.deepEqual(copies,[{...first,id:'copy1',y:first.y+10},{...second,id:'copy2',y:second.y+10}]);
+});
+
 test('a cross has two perpendicular, straight-through visits; two loops meeting only at a cross do not count as one lap', () => {
   const closed=G.exportTrack(G.example('cross'));
   const visits=closed.primitives.filter(e=>e.element==='十字直行');
@@ -506,7 +726,24 @@ test('stacked, malformed and duplicate pieces never quietly become a valid cours
   const dup=G.analyze([a,b,{...b,id:'b2'}]);assert.ok(dup.problems.some(t=>t.includes('重叠')));
   assert.ok(G.analyze([a,{...a}]).problems.some(t=>t.includes('编号重复')));
   assert.ok(G.analyze([{...a,x:NaN}]).problems.some(t=>t.includes('位置')));
-  assert.ok(G.analyze([G.makePiece('figure8',{id:'f1'}),G.makePiece('figure8',{id:'f2',x:10})]).problems.some(t=>t.includes('最多放一个八字')));
   assert.throws(()=>G.makePiece('curve-left',{radius:.4}),/半径/);
   assert.throws(()=>G.makePiece('cross',{length:.4}),/长度/);
+});
+
+test('a cross-ring with zero outer straight connects at both crossing edges', () => {
+  assert.equal(G.makePiece('cross-ring').length,.375);
+  assert.throws(()=>G.makePiece('cross-ring',{length:-.001}),/长度/);
+  for(const side of ['left','right']){
+    const ring=G.makePiece('cross-ring',{id:'ring',length:0,side});
+    const extension=.6;
+    const after=G.connect(G.makePiece('straight',{id:'after',length:extension}),'in',at(ring,'out'));
+    const bend=G.connect(G.makePiece(side==='left'?'curve-right':'curve-left',{
+      id:'return',angle:270,radius:G.ROAD_WIDTH/2+extension}),'in',at(after,'out'));
+    const before=G.connect(G.makePiece('straight',{id:'before',length:extension}),'in',at(bend,'out'));
+    const track=G.exportTrack([ring,after,bend,before]);
+    const [x,y]=track.crosses[0];
+    for(const p of G.ports(ring))approx(Math.hypot(x-p.x,y-p.y),G.ROAD_WIDTH/2);
+    assert.deepEqual(G.exportTrack(JSON.parse(JSON.stringify(track)).editor.pieces),track);
+    assert.equal(track.editor.pieces[0].length,0);
+  }
 });

@@ -16,7 +16,7 @@ var TrackPieces = (() => {
     'ring-right':  {label:'右环岛',   defaults:{length:1.2,radius:.65},  limits:{length:[.5,20],radius:[.5,8]}},
     figure8:       {label:'八字环岛', defaults:{length:1.2,radius:.65},  limits:{length:[.5,20],radius:[.5,8]}},
     cross:         {label:'十字路口', defaults:{length:1.2},             limits:{length:[1,20]}},
-    'cross-ring':  {label:'十字圆环', defaults:{length:.375,radius:.65,side:'left'}, limits:{length:[.25,20],radius:[.5,8]}}
+    'cross-ring':  {label:'十字圆环', defaults:{length:.375,radius:.65,side:'left'}, limits:{length:[0,20],radius:[.5,8]}}
   };
   const fields = {length:'长度',radius:'半径',angle:'转角'};
   const norm = a => ((a % 360 + 540) % 360) - 180;
@@ -25,8 +25,14 @@ var TrackPieces = (() => {
   const own = (o,k) => Object.prototype.hasOwnProperty.call(o,k);
   const pairId = p => JSON.stringify([String(p.pieceId),p.key]);
   let ordinal = 0;
-  const featureDefaults = {ramp:{height:.08,angle:15,radius:.1,platform:.24},brick:{}};
+  const featureDefaults = {ramp:{height:.08,angle:15,radius:.1,platform:.24},brick:{},zebra:{}};
   const BRICK_LENGTH=.24, BRICK_WIDTH=.115, CLEARANCE=.10, EPS=1e-7;
+  const ZEBRA={length:.10,stripeWidth:.025,gap:.025};
+  const ZEBRA_START_DISTANCE=.40; // Arc length from the vehicle origin to the tape centre.
+  const stripePitch=ZEBRA.stripeWidth+ZEBRA.gap;
+  const stripeCount=Math.floor((ROAD_WIDTH+ZEBRA.gap+EPS)/stripePitch);
+  ZEBRA.width=stripeCount*stripePitch-ZEBRA.gap;
+  ZEBRA.offsets=Array.from({length:stripeCount},(_,i)=>(i-(stripeCount-1)/2)*stripePitch);
 
   function rampLength(f) {
     if (![f.height,f.angle,f.radius,f.platform].every(finite) || !(f.height>0 && f.angle>0 && f.angle<=30 &&
@@ -45,7 +51,7 @@ var TrackPieces = (() => {
     if (f.kind==='ramp') {
       rampLength(f);
       for (const k of Object.keys(featureDefaults.ramp)) out[k]=f[k];
-    } else {
+    } else if(f.kind==='brick') {
       if (!finite(f.offset)) throw Error('红砖横向偏移无效。');
       out.offset=f.offset;
     }
@@ -411,18 +417,44 @@ var TrackPieces = (() => {
     return {t,x:cx,y:cy,distance:Math.hypot(x-cx,y-cy)};
   }
 
-  function poseOn(p,f) {
-    const t=f.along/lengthOf(p), [cx,cy]=sample(p,t);
+  function centrePose(p,along) {
+    const t=along/lengthOf(p), [x,y]=sample(p,t);
     const heading=p.kind==='line'?tangent(p,false):p.start_deg+(p.end_deg-p.start_deg)*t+Math.sign(p.end_deg-p.start_deg)*90;
-    const angle=heading*RAD, offset=f.kind==='brick'?f.offset:0;
-    return {x:cx-Math.sin(angle)*offset,y:cy+Math.cos(angle)*offset,heading:norm(heading),
-      length:f.kind==='brick'?BRICK_LENGTH:rampLength(f),width:f.kind==='brick'?BRICK_WIDTH:ROAD_WIDTH};
+    return {x,y,heading:norm(heading)};
+  }
+
+  function poseOn(p,f) {
+    const pose=centrePose(p,f.along);
+    if(f.kind==='zebra')return {...pose,length:ZEBRA.length,width:ZEBRA.width};
+    if(f.kind==='brick'){
+      const angle=pose.heading*RAD;
+      return {...pose,x:pose.x-Math.sin(angle)*f.offset,y:pose.y+Math.cos(angle)*f.offset,length:BRICK_LENGTH,width:BRICK_WIDTH};
+    }
+    return {...pose,length:rampLength(f),width:ROAD_WIDTH};
   }
 
   function featurePose(piece,f) {
     const p=geometry(piece).primitives[f.part];
     if (!p) throw Error('找不到附着物对应的道路段。');
     return poseOn(p,f);
+  }
+
+  // A snapped straight on the approach side can supply the recommended 25 cm.
+  // Closed routes can enter a piece through its nominal outlet.
+  function zebraHasApproach(piece,f,pieces,analysis) {
+    const passage=analysis.route.find(p=>p.piece_id===piece.id);
+    const reverse=passage && Math.abs(norm(tangent(passage,false)-piece.heading))>90;
+    const lead=(reverse?piece.length-f.along:f.along)-ZEBRA.length/2;
+    if(lead>=.25-EPS)return true;
+    const port=reverse?'out':'in';
+    const isNear=p=>p.pieceId===piece.id && p.key===port;
+    const joint=analysis.connections.find(({a,b})=>isNear(a)||isNear(b));
+    if(!joint)return false;
+    const prev=isNear(joint.a)?joint.b:joint.a;
+    const neighbor=pieces.find(p=>p.id===prev.pieceId);
+    const section=geometry(neighbor).sections.find(s=>s.from===prev.key||s.to===prev.key);
+    const segment=section.from===prev.key?section.primitives[0]:section.primitives.at(-1);
+    return segment.kind==='line' && lead+lengthOf(segment)>=.25-EPS;
   }
 
   function corners(box) {
@@ -529,10 +561,11 @@ var TrackPieces = (() => {
       const entry=layout.byPiece.get(piece.id)?.[f.part];
       if (!entry) {problems.push('附着物对应的道路段不存在。');continue;}
       const len=lengthOf(entry.p),box=poseOn(entry.p,f);
-      if (f.kind==='ramp') {
-        if (piece.type!=='straight') {problems.push('坡道只能放在直道元件上。');continue;}
+      if (f.kind==='ramp'||f.kind==='zebra') {
+        const name=f.kind==='zebra'?'斑马线':'坡道';
+        if (piece.type!=='straight') {problems.push(name+'只能放在直道元件上。');continue;}
         if (f.along-box.length/2 < -EPS || f.along+box.length/2 > len+EPS) {
-          problems.push('直道长度或剩余空间不足以容纳完整坡道。');continue;
+          problems.push('直道长度或剩余空间不足以容纳完整'+name+'。');continue;
         }
       } else {
         if (f.along < -EPS || f.along > len+EPS || Math.abs(f.offset)>ROAD_WIDTH/2+EPS || !brickFits(box,layout.primitives)) {
@@ -552,7 +585,7 @@ var TrackPieces = (() => {
           if (entry.chain.closed) delta=Math.min(delta,entry.chain.length-delta);
           if (delta-halfSpan-other.halfSpan < 1-EPS) {problems.push('两块红砖沿赛道的前后净间隔至少为 1 m。');break;}
         }
-        if (overlaps(box,other.box)) {problems.push('坡道和红砖的占地不能相互重叠。');break;}
+        if (overlaps(box,other.box)) {problems.push('路面设施的占地不能相互重叠。');break;}
       }
       placed.push({kind:f.kind,chain:entry.chain,position,halfSpan,box});
     }
@@ -565,26 +598,35 @@ var TrackPieces = (() => {
     catch (e) {return [e.message];}
   }
 
-  function placeFeature(pieces,kind,point,options={}) {
+  function locateFeature(pieces,layout,kind,point,options,requiredHeading) {
     if (!own(featureDefaults,kind) || !point || !finite(point.x) || !finite(point.y)) throw Error('放置位置无效。');
-    const layout=featureLayout(pieces);
     let best;
     for (const piece of pieces) for (const [part,{p}] of layout.byPiece.get(piece.id).entries()) {
       if (options.pieceId!=null && String(options.pieceId)!==piece.id) continue;
       if (options.part!=null && options.part!==part) continue;
-      if (kind==='ramp' && piece.type!=='straight') continue;
+      if ((kind==='ramp'||kind==='zebra') && piece.type!=='straight') continue;
       const q=nearest(p,point.x,point.y);
-      if (q.distance<=ROAD_WIDTH/2+EPS && (!best || q.distance<best.q.distance)) best={piece,part,p,q};
+      if (q.distance>ROAD_WIDTH/2+EPS || (best && q.distance>=best.q.distance)) continue;
+      if (requiredHeading!==undefined) {
+        const length=lengthOf(p),along=q.t*length,pose=poseOn(p,{...options,kind,along});
+        if (dist(pose,point)>JOIN_M || Math.abs(norm(pose.heading-requiredHeading))>JOIN_DEG) continue;
+        if (kind!=='brick' && (along<pose.length/2-EPS || length-along<pose.length/2-EPS)) continue;
+      }
+      best={piece,part,p,q};
     }
-    if (!best) throw Error(kind==='ramp'?'请在直道元件的白道上放置坡道。':'请在白道上点击要放红砖的一侧。');
+    if (!best) {
+      if (requiredHeading!==undefined) throw Error('旋转后设施的位置或朝向无法贴合路面，请连同承载它的道路一起选中。');
+      if(kind==='zebra')throw Error('请在直道元件上放置发车斑马线。');
+      throw Error(kind==='ramp'?'请在直道元件的白道上放置坡道。':'请在白道上点击要放红砖的一侧。');
+    }
     const {piece,part,p,q}=best,len=lengthOf(p);
     const ids=new Set((piece.features||[]).map(f=>f.id));
     let i=1;while(ids.has('f'+i))i++;
     const id=options.id??('f'+i);
     if (ids.has(id)) throw Error('道路上的附着物编号重复。');
     const f={...featureDefaults[kind],...options,id,kind,part,along:q.t*len};
-    if (kind==='ramp') {
-      const half=rampLength(f)/2;
+    if (kind==='ramp'||kind==='zebra') {
+      const half=(kind==='zebra'?ZEBRA.length:rampLength(f))/2;
       if (2*half>len+EPS) throw Error('这段直道太短，放不下当前坡道。可降低坡高、缩短平台或拉长直道。');
       f.along=Math.max(half,Math.min(len-half,f.along));
     } else if (options.offset===undefined) {
@@ -607,14 +649,43 @@ var TrackPieces = (() => {
       if (!found) throw Error('此处放不下整块红砖并保持 10 cm 净距，请点另一侧或沿赛道移动。');
       f.offset=sign*found;
     }
-    const feature=readFeature(f);
+    return {piece,feature:readFeature(f)};
+  }
+
+  function placeFeature(pieces,kind,point,options={}) {
+    const layout=featureLayout(pieces);
+    const {piece,feature}=locateFeature(pieces,layout,kind,point,options);
     const updated=pieces.map(item=>item===piece?{...piece,features:[...(piece.features||[]),feature]}:item);
     const problems=validateFeatures(updated,layout);
     if (problems.length) throw Error(problems[0]);
     return {pieceId:piece.id,feature};
   }
 
-  function analyze(pieces) {
+  function zebraStartPose(route,objects) {
+    let first;
+    for(const mark of objects){
+      if(mark.kind==='zebra' && (!first || mark.primitive<first.primitive ||
+         (mark.primitive===first.primitive && mark.along<first.along)))first=mark;
+    }
+    if(!first)return;
+    let i=first.primitive,along=first.along-ZEBRA_START_DISTANCE;
+    while(along<0){
+      i=(i+route.length-1)%route.length;
+      along+=lengthOf(route[i]);
+    }
+    return centrePose(route[i],along);
+  }
+
+  function normalizeLaunch(pieces,launch) {
+    if (launch==null) return;
+    if (launch.mode==='road') return {mode:'road'};
+    if (launch.mode!=='zebra') throw Error('发车方式无效。');
+    const host=pieces.find(p=>String(p?.id)===launch.pieceId);
+    if (!host?.features?.some(f=>f.kind==='zebra' && f.id===launch.featureId)) throw Error('选定的发车斑马线不存在。');
+    return {mode:'zebra',pieceId:host.id.toString(),featureId:launch.featureId};
+  }
+
+  function analyze(pieces,launch) {
     const result = {closed:false,openPorts:[],connections:[],problems:[],length:0,route:[],components:0};
     if (!Array.isArray(pieces) || !pieces.length) {result.problems.push('画布为空，先放一个元件。'); return result;}
     if (pieces.length>MAX_PIECES) {result.problems.push(`最多支持 ${MAX_PIECES} 个元件。`);return result;}
@@ -627,6 +698,10 @@ var TrackPieces = (() => {
         if (identities.has(piece.id)) throw Error('元件编号重复：'+piece.id);
         identities.add(piece.id);
         const g = geometry(piece);
+        if (launch?.mode==='zebra' && piece.id===launch.pieceId) {
+          const mark=piece.features?.find(f=>f.id===launch.featureId && f.kind==='zebra');
+          if (mark) result.zebraStart=centrePose(g.primitives[mark.part],mark.along);
+        }
         allPorts.push(...g.ports);
         result.length += g.primitives.reduce((n,p)=>n+lengthOf(p),0);
         let partBase=0;
@@ -636,8 +711,8 @@ var TrackPieces = (() => {
         }
       } catch (e) {result.problems.push(`第 ${i+1} 个元件：${e.message}`);}
     }
+    try {launch=normalizeLaunch(pieces,launch);} catch(e) {result.problems.push(e.message);}
     if (result.problems.length) return result;
-    if (pieces.filter(p=>p.type==='figure8').length>1) result.problems.push('一张赛道最多放一个八字环岛。');
     if (result.length>MAX_LENGTH) result.problems.push(`路线总长超过 ${MAX_LENGTH} m。`);
     const m = matches(allPorts);
     result.connections=m.connections; result.openPorts=m.openPorts;
@@ -675,13 +750,20 @@ var TrackPieces = (() => {
         for (const f of t.piece.features||[]) if (f.part===part) {
           const {id,part:localPart,along,...params}=f;
           if (!forward && f.kind==='brick') params.offset=-params.offset;
-          (result.objects||=[]).push({...params,primitive,along:forward?along:lengthOf(p)-along});
+          const mark={...params,primitive,along:forward?along:lengthOf(p)-along};
+          const count=(result.objects||=[]).push(mark);
+          if (launch?.mode==='zebra' && launch.pieceId===t.piece.id && launch.featureId===id) {
+            result.launch={mode:'zebra',object:count-1};
+            result.zebraStart=centrePose(p,mark.along);
+          }
         }
       }
       enter = m.partners.get(pairId(forward?t.to:t.from));
     }
     result.closed = pairId(enter)===pairId(first);
     if (!result.closed) {result.problems.push('路线没有回到起点。');result.route=[];}
+    else if(launch?.mode==='road')result.launch={mode:'road'};
+    else if(launch==null&&result.objects)result.zebraStart=zebraStartPose(result.route,result.objects);
     return result;
   }
 
@@ -700,11 +782,12 @@ var TrackPieces = (() => {
     return {minX:minX-w,minY:minY-w,maxX:maxX+w,maxY:maxY+w};
   }
 
-  function exportTrack(pieces,name='我的拼装赛道') {
-    const result = analyze(pieces);
+  function exportTrack(pieces,name='我的拼装赛道',launch) {
+    const result = analyze(pieces,launch);
     if (!result.closed) throw Error(result.problems.join(' '));
     const primitives = result.route.map(p => ({...p,length:lengthOf(p)}));
-    const first = primitives[0], start = [...sample(first,0),norm(tangent(first,false))*RAD];
+    const startPose = result.zebraStart ?? centrePose(primitives[0],0);
+    const start = [startPose.x,startPose.y,startPose.heading*RAD];
     const b = bounds(pieces), pad=.55;
     const x0=b.minX-pad,x1=b.maxX+pad,y0=b.minY-pad,y1=b.maxY+pad;
     const rings = primitives.filter(p=>p.kind==='arc' && Math.abs(p.end_deg-p.start_deg)>359.99);
@@ -722,10 +805,98 @@ var TrackPieces = (() => {
       units:'m',road_width:ROAD_WIDTH,start,centreline_length:result.length,
       room:{width:x1-x0,derived_depth:y1-y0,vertices:[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]},
       circle_centres:rings.map(p=>p.centre),rings_info:rings.map(p=>({centre:p.centre,radius:p.radius,deg:p.end_deg-p.start_deg,piece_id:p.piece_id})),
-      crosses,primitives,...(result.objects?{objects:result.objects}:{}),
+      crosses,primitives,...(result.objects?{objects:result.objects}:{}),...(result.launch?{launch:result.launch}:{}),
       checks:{closed_error_mm:gap*1000,largest_join_error_mm:gap*1000,largest_tangent_join_error_deg:kink},
-      editor:{version:1,pieces:pieces.map(p=>makePiece(p.type,p))}
+      editor:{version:1,pieces:pieces.map(p=>makePiece(p.type,p)),...(launch?{launch:{...launch}}:{})}
     };
+  }
+
+  // Keep independent fixture poses in world coordinates; fixtures on a selected
+  // road already travel in its local coordinate system.
+  function selectionBundle(pieces,selection) {
+    const roads=[],fixtures=[];
+    for(const p of pieces){
+      const chosen=selection.filter(item=>item.pieceId===p.id);
+      if(chosen.some(item=>!item.featureId)){roads.push(p);continue;}
+      for(const f of p.features||[]){
+        if(chosen.some(item=>item.featureId===f.id)){
+          const {x,y,heading}=featurePose(p,f);
+          fixtures.push({pieceId:p.id,feature:f,x,y,heading});
+        }
+      }
+    }
+    return {roads,fixtures};
+  }
+
+  function withoutSelection(pieces,selection) {
+    return pieces.flatMap(p=>{
+      const chosen=selection.filter(item=>item.pieceId===p.id);
+      if(!chosen.length)return [p];
+      if(chosen.some(item=>!item.featureId))return [];
+      return [{...p,features:(p.features||[]).filter(f=>!chosen.some(item=>item.featureId===f.id))}];
+    });
+  }
+
+  // Passing an ID allocator makes independent copies. Otherwise replace the
+  // originals in document order, including the piece used as the starting line.
+  function translateBundle(pieces,bundle,dx,dy,allocateId) {
+    const {roads,fixtures}=bundle;
+    if(!Array.isArray(roads)||!Array.isArray(fixtures)||!finite(dx)||!finite(dy))throw Error('组合元件数据无效。');
+    if(allocateId&&pieces.length+roads.length>MAX_PIECES)throw Error(`最多可放 ${MAX_PIECES} 个道路元件。`);
+    const sourceItems=[...roads.map(p=>({pieceId:p.id})),...fixtures.map(f=>({pieceId:f.pieceId,featureId:f.feature.id}))];
+    let base=allocateId?pieces:withoutSelection(pieces,sourceItems);
+    const selectedFixtures=[];
+    const layout=fixtures.length?featureLayout(base):null;
+    for(const item of fixtures){
+      if(!finite(item.x)||!finite(item.y))throw Error('设施位置无效。');
+      const {id,part,along,...settings}=readFeature(item.feature);
+      const point={x:item.x+dx,y:item.y+dy};
+      const {piece:host,feature}=locateFeature(base,layout,settings.kind,point,settings);
+      const actual=featurePose(host,feature);
+      if(selectedFixtures.length&&dist(actual,point)>JOIN_M)throw Error('目标路段无法保持这些设施的相对位置。');
+      if(!selectedFixtures.length){dx=actual.x-item.x;dy=actual.y-item.y;}
+      if(!allocateId&&!(host.features||[]).some(f=>f.id===id))feature.id=id;
+      base=base.map(p=>p===host?{...p,features:[...(p.features||[]),feature]}:p);
+      selectedFixtures.push({pieceId:host.id,featureId:feature.id});
+    }
+    const moved=roads.map(p=>makePiece(p.type,{...p,id:allocateId?allocateId():p.id,x:p.x+dx,y:p.y+dy}));
+    let result;
+    if(allocateId)result=[...base,...moved];
+    else {
+      const byId=new Map([...base,...moved].map(p=>[p.id,p]));
+      result=pieces.map(p=>byId.get(p.id));
+    }
+    const problem=featureProblems(result)[0];
+    if(problem)throw Error(problem);
+    return {pieces:result,selection:[...moved.map(p=>({pieceId:p.id})),...selectedFixtures]};
+  }
+
+  function rotateBundle(pieces,{roads,fixtures},angle) {
+    const anchors=[...roads,...fixtures];
+    if (!anchors.length || !finite(angle)) throw Error('缺少可旋转的元件或有效角度。');
+    // The centroid of entrance/fixture positions stays fixed on every quarter turn.
+    const cx=anchors.reduce((sum,p)=>sum+p.x,0)/anchors.length;
+    const cy=anchors.reduce((sum,p)=>sum+p.y,0)/anchors.length;
+    const c=Math.cos(angle*RAD),s=Math.sin(angle*RAD);
+    function turn(p) {
+      const dx=p.x-cx,dy=p.y-cy;
+      return {x:cx+dx*c-dy*s,y:cy+dx*s+dy*c,heading:norm(p.heading+angle)};
+    }
+    const roadIds=new Set(roads.map(p=>p.id));
+    const loose=fixtures.map(f=>({pieceId:f.pieceId,featureId:f.feature.id}));
+    let result=withoutSelection(pieces,loose).map(p=>roadIds.has(p.id)?makePiece(p.type,{...p,...turn(p)}):p);
+    const selection=roads.map(p=>({pieceId:p.id}));
+    const layout=fixtures.length?featureLayout(result):null;
+    for (const item of fixtures) {
+      const pose=turn(item),{id,part,along,...settings}=readFeature(item.feature);
+      const {piece:host,feature}=locateFeature(result,layout,settings.kind,pose,settings,pose.heading);
+      if (!host.features?.some(f=>f.id===id)) feature.id=id;
+      result=result.map(p=>p===host?{...host,features:[...(host.features||[]),feature]}:p);
+      selection.push({pieceId:host.id,featureId:feature.id});
+    }
+    const problem=featureProblems(result)[0];
+    if (problem) throw Error(problem);
+    return {pieces:result,selection};
   }
 
   // A closed route can be laid out from a moving end. No final closing chord.
@@ -756,6 +927,7 @@ var TrackPieces = (() => {
 
   return {ROAD_WIDTH,MAX_PIECES,MAX_LENGTH,JOIN_M,JOIN_DEG,catalog,makePiece,sample,lengthOf,tangent,geometry,ports,
     connect,flipCurve,snap,snapToPorts,alignAxes,alignHorizontal,stretchStraight,fitCurveToStraight,analyze,bounds,exportTrack,example,
-    featureDefaults,readFeature,placeFeature,featurePose,featureProblems,rampLength};
+    selectionBundle,withoutSelection,translateBundle,rotateBundle,normalizeLaunch,
+    featureDefaults,readFeature,placeFeature,featurePose,featureProblems,rampLength,ZEBRA,zebraHasApproach};
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TrackPieces;

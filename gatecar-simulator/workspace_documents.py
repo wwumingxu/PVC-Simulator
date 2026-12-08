@@ -21,7 +21,7 @@ _bend = {'radius':(.5,8), 'angle':(5,270)}
 _ring = {'length':(.5,20), 'radius':(.5,8)}
 _limits = {'straight':{'length':(.25,20)}, 'curve-left':_bend, 'curve-right':_bend,
            'ring-left':_ring, 'ring-right':_ring, 'figure8':_ring, 'cross':{'length':(1,20)},
-           'cross-ring':{'length':(.25,20), 'radius':(.5,8)}}
+           'cross-ring':{'length':(0,20), 'radius':(.5,8)}}
 _branch = re.compile(r'[a-f0-9-]{32,36}')
 _reserved = re.compile(r'^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³]) *(?:\.|$)', re.I)
 _png_max_bytes = 16 * 1024 * 1024
@@ -90,6 +90,13 @@ def _draft(doc):
             if not isinstance(fid, str) or not fid.strip() or len(fid) > 80 or fid in feature_ids:
                 raise ValueError('设施编号无效或重复')
             feature_ids.add(fid)
+    choice = doc.get('launch')
+    if choice is not None and choice != {'mode':'road'}:
+        if not isinstance(choice, dict) or set(choice) != {'mode','pieceId','featureId'} or choice['mode'] != 'zebra':
+            raise ValueError('发车方式无效')
+        host = next((p for p in pieces if str(p['id']) == choice['pieceId']), None)
+        if not host or not any(f['kind'] == 'zebra' and f['id'] == choice['featureId'] for f in host.get('features', [])):
+            raise ValueError('选定的发车斑马线不存在')
     return doc
 
 

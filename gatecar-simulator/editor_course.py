@@ -13,7 +13,7 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 
 from course import Course
-from editor_fixtures import checked_fixtures, fixture_geometry
+from editor_fixtures import checked_fixtures, fixture_geometry, primitive_length, primitive_pose
 from workspace_paths import data_root
 
 WIDTH = .45
@@ -79,7 +79,30 @@ def checked_primitives(raw, *, preview=False):
     return rows, poses
 
 
-def checked_course(data):
+def zebra_launch(rows, objects, choice=None):
+    if choice == {'mode':'road'}:
+        return None
+    if choice is None:
+        first = min(((obj['primitive'], obj['along']) for obj in objects if obj['kind'] == 'zebra'), default=None)
+        if first is None:
+            return None
+        index, along = first
+        along -= .40  # Existing maps start on the approach side.
+    else:
+        if not isinstance(choice, dict) or set(choice) != {'mode','object'} or choice['mode'] != 'zebra':
+            raise ValueError('发车方式无效')
+        ref = choice['object']
+        if type(ref) is not int or not 0 <= ref < len(objects) or objects[ref]['kind'] != 'zebra':
+            raise ValueError('选定的发车斑马线不存在')
+        index, along = objects[ref]['primitive'], objects[ref]['along']
+    while along < 0:
+        index = (index - 1) % len(rows)
+        along += primitive_length(rows[index])
+    x, y, yaw = primitive_pose(rows[index], along)
+    return index, along, [x, y, math.remainder(yaw, 2*math.pi)]
+
+
+def checked_course(data, *, for_storage=False):
     """Independently verify the actual exported lines/arcs, never trust client 'checks'."""
     if not isinstance(data, dict) or data.get('road_width') != WIDTH:
         raise ValueError('拼装赛道的路宽应为 0.45 m')
@@ -97,12 +120,24 @@ def checked_course(data):
     if not isinstance(start, list) or len(start) != 3:
         raise ValueError('缺少发车位置和方向')
     x, y, yaw = _pair(start[:2]) + [_number(start[2], 2*math.pi+1e-5)]
-    if math.dist((x, y), poses[0][0]) > .000011 or heading_error(yaw, poses[0][2]) > math.radians(.051):
-        raise ValueError('发车点或方向与闭环首段不一致')
-    spec = dict(name=name, road_width=WIDTH, start=[x, y, yaw], primitives=rows)
     objects = checked_fixtures(data.get('objects', []), rows, WIDTH)
+    choice = data.get('launch')
+    launch = zebra_launch(rows, objects, choice)
+    at_origin = math.dist((x, y), poses[0][0]) <= .000011 and heading_error(yaw, poses[0][2]) <= math.radians(.051)
+    at_zebra = launch is not None and math.dist((x, y), launch[2][:2]) <= .000011 and heading_error(yaw, launch[2][2]) <= math.radians(.051)
+    if not (at_zebra or (at_origin and (choice is None or launch is None))):
+        raise ValueError('发车点或方向与赛道的起点不一致')
+    spec = dict(name=name, road_width=WIDTH, start=[x, y, yaw], primitives=rows)
+    if launch:
+        if choice is not None or not for_storage:
+            spec['start'] = launch[2]
+        elif not at_origin:
+            # The private shelf hashes route geometry. A derived launch pose is not a new layout.
+            spec['start'] = [*poses[0][0], math.remainder(poses[0][2], 2*math.pi)]
     if objects:  # Keep legacy no-fixture track hashes stable.
         spec['objects'] = objects
+    if choice is not None:
+        spec['launch'] = {'mode':'zebra','object':choice['object']} if launch else {'mode':'road'}
     return spec
 
 
@@ -122,7 +157,7 @@ class EditorMaps:
         return [p for _, p in sorted(candidates, reverse=True)]
 
     def save(self, data):
-        spec = checked_course(data)
+        spec = checked_course(data, for_storage=True)
         content = json.dumps(spec, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
         key = 'editor_'+hashlib.sha256(content).hexdigest()[:16]
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -177,7 +212,6 @@ class EditorCourse(Course):
     def __init__(self, key, spec):
         self.kind, self.start = key, spec['start']
         self.markers, self.features, self.targets, self.gates, self.bricks = [], [], [], [], []
-        self.gate = dict(centre=self.start[:2], heading=self.start[2])
         self.elements, self.tags, points = [], [], []
         for p in spec['primitives']:
             tag = p['element']
@@ -189,18 +223,27 @@ class EditorCourse(Course):
         self.points = np.asarray(points); self.points[-1] = self.points[0]
         self.ds = np.linalg.norm(np.diff(self.points, axis=0), axis=1)
         self.s = np.r_[0, np.cumsum(self.ds)]; self.length = float(self.s[-1])
+        self.start_s, self.start_index = 0., 0
+        launch = zebra_launch(spec['primitives'], spec.get('objects', []), spec.get('launch'))
+        if launch:
+            i, along, self.start = launch
+            span = self.elements[i]
+            a, b = span['first'], span['last']
+            fraction = along / primitive_length(spec['primitives'][i])
+            self.start_s = float(self.s[a] + fraction * (self.s[b] - self.s[a]))
+            self.start_index = a + round(fraction * (b - a))
+        self.gate = dict(centre=self.start[:2], heading=self.start[2])
         for item in spec.get('objects', []):
             i = item['primitive']
             feature, brick = fixture_geometry(spec['primitives'][i], item, WIDTH)
             self.features.append(feature)
             if brick is not None:
                 self.bricks.append(brick)
-            else:
-                # Also show the ramp as the current course element in telemetry.
+            elif item['kind'] == 'ramp':
                 span = self.elements[i]
                 start = self.s[span['first']] + item['along'] - feature['length']/2
                 lo, hi = np.searchsorted(self.s, [start, start + feature['length']])
-                self.tags[lo:hi] = ['坡道'] * (hi - lo)
+                self.tags[lo:hi] = [feature['name']] * (hi - lo)
         self.tree = cKDTree(self.points)
         self.road = LineString(self.points).buffer(WIDTH/2, quad_segs=16)
         shapely.prepare(self.road)
@@ -210,8 +253,14 @@ class EditorCourse(Course):
 
     def locate(self, xy, progress=None):
         if progress is None and math.dist(xy, self.start[:2]) < 1e-7:
-            return (0., 0., 0)
+            return self.start_s, 0., self.start_index
         return super().locate(xy, progress)
+
+    def locate_start(self, xy):
+        if not any(feature['kind'] == 'zebra' for feature in self.features):
+            return super().locate_start(xy)
+        # A lateral launch offset still belongs to the chosen branch at a crossing.
+        return self.start_s, math.dist(xy, self.start[:2]), self.start_index
 
     def is_road(self, xy, width, gap):
         p = np.asarray(xy)

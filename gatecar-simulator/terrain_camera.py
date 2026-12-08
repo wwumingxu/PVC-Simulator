@@ -18,13 +18,29 @@ class Terrain:
     def __init__(self,features):
         self.ramps = []
         self.rounded = {}
+        self.zebras = []
         for f in features:
+            if f['kind'] == 'zebra':
+                self.zebras.append((*f['centre'], math.cos(f['heading']), math.sin(f['heading']),
+                                    f['length']/2, f['width']/2, f['stripe_width'], f['stripe_width']+f['gap']))
+                continue
             if f['kind'] != 'ramp': continue
             ramp = (*f['centre'], math.cos(f['heading']), math.sin(f['heading']), f['length']/2, f['width']/2, f['height'])
             self.ramps.append(ramp)
             if f.get('profile') == 'trapezoid':
                 profile = RoundedRamp(f)
                 self.rounded[ramp] = profile, profile.section()
+
+    def paint_zebras(self, visible, gx, gy):
+        """Dark tape at the ray's visible surface hit; it never changes road contact."""
+        for cx,cy,cs,sn,half_length,half_width,stripe_width,pitch in self.zebras:
+            dx,dy=gx-cx,gy-cy
+            band=visible & (np.abs(dx*cs+dy*sn)<=half_length)
+            if not band.any():continue
+            # Measure across the band from the outer edge of its first strip.
+            v=half_width-dx[band]*sn+dy[band]*cs
+            ink=(v>=0) & (v<=2*half_width) & (np.remainder(v,pitch)<=stripe_width)
+            visible[band] &= ~ink
 
     def height(self,x,y):
         for ramp in self.ramps:

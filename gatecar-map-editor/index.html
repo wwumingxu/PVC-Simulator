@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#152b37"><title>赛道拼装台 · GateCar</title>
-  <link rel="stylesheet" href="workshop.css?v=7">
+  <link rel="stylesheet" href="workshop.css?v=9">
   <link rel="stylesheet" href="preview.css?v=2">
   <script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>
-  <script defer src="pieces.js?v=11"></script><script defer src="feature-ui.js?v=1"></script><script defer src="project-files.js?v=2"></script><script defer src="workshop.js?v=15"></script>
+  <script defer src="pieces.js?v=16"></script><script defer src="feature-ui.js?v=4"></script><script defer src="project-files.js?v=2"></script><script defer src="workshop.js?v=21"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -59,6 +59,7 @@
       <div id="palette"></div>
       <div class="append-box"><button id="append"><svg class="ic"><use href="#i-join"/></svg><span>接到开口</span></button><p id="appendHelp">先选一种元件，再快速续接。</p></div>
     </aside>
+    <div class="stage-column">
     <section class="panel stage" aria-label="赛道画布">
       <div class="stage-head">
         <div class="stage-document"><span class="eyebrow">02 / LAYOUT</span><label class="name-wrap"><input id="docName" aria-label="赛道名称" maxlength="80" autocomplete="off" spellcheck="false"><svg class="ic"><use href="#i-pencil"/></svg></label></div>
@@ -81,6 +82,7 @@
         <div class="board-bottom"><div class="scale"><span id="scaleRule"></span><span id="scaleLabel">1 m</span></div><div class="zoom"><button id="zoomOut" title="缩小" aria-label="缩小"><svg class="ic"><use href="#i-minus"/></svg></button><button id="fit" title="显示全部元件 (F)" aria-label="显示全部"><svg class="ic"><use href="#i-fit"/></svg></button><button id="zoomIn" title="放大" aria-label="放大"><svg class="ic"><use href="#i-plus"/></svg></button></div></div>
       </div>
       <div class="board-settings">
+        <span class="multi-select-setting"><label><input type="checkbox" id="multiSelect" aria-describedby="multiSelectHint">多选</label><small id="multiSelectHint">按住 Ctrl 或 Shift 也可多选</small></span>
         <label><input type="checkbox" id="snap" checked>接口吸附</label>
         <label title="拖动元件时，接口靠近同一高度会显示水平参考线。按住 Alt 可临时自由摆放。"><input type="checkbox" id="horizontalSnap" checked>水平对齐</label>
         <label title="拖动元件时，接口靠近同一条竖线就会对齐，可以沿线上下移动。按住 Alt 可临时自由摆放。"><input type="checkbox" id="verticalSnap" checked>竖直对齐</label>
@@ -89,6 +91,23 @@
       </div>
       <div class="stage-foot"><span class="indicator" id="statusDot"></span><p id="boardStatus" role="status"></p></div>
     </section>
+    <section class="panel keyboard-help" id="keyboardHelp" aria-labelledby="keyboardHelpTitle">
+      <h2 id="keyboardHelpTitle">按键说明</h2>
+      <ul>
+        <li><kbd>Q</kbd> 逆时针 90°</li>
+        <li><kbd>E</kbd> 顺时针 90°</li>
+        <li title="自由摆放时转 15°，对齐参考线时转 90°，弯道吸到接口时切换左右弯"><kbd>R</kbd> 旋转或切换弯向</li>
+        <li><kbd>Ctrl</kbd> 或 <kbd>Shift</kbd> + 点击多选</li>
+        <li><kbd>Esc</kbd> 或右键取消</li>
+        <li><kbd>空格</kbd> + 拖动平移画布</li>
+        <li><kbd>F</kbd> 显示全图</li>
+        <li><kbd>Ctrl+C</kbd> / <kbd>Ctrl+V</kbd> 复制粘贴</li>
+        <li><kbd>Delete</kbd> 删除</li>
+        <li><kbd>Ctrl+Z</kbd> 撤销</li>
+        <li><kbd>Ctrl+Shift+Z</kbd> 重做</li>
+      </ul>
+    </section>
+    </div>
     <aside class="panel inspector" aria-label="元件设置与赛道检查">
       <div class="panel-head"><span class="eyebrow">03 / INSPECTOR</span><h2>元件设置</h2></div>
       <label class="piece-picker" id="pickerWrap"><span>选择已有元件</span><select id="piecePicker" aria-label="选择已有元件"></select></label>
@@ -105,7 +124,7 @@
       </div>
     </aside>
   </main>
-  <footer class="shortcuts"><span><i></i> GateCar · PVC 视觉赛道</span><span><kbd>右键 / Esc</kbd> 取消选择或放置 <kbd>R</kbd> 旋转 <kbd>Space</kbd> 拖动画布 <kbd>Ctrl+C / Ctrl+V</kbd> 复制粘贴 <kbd>Ctrl+Z</kbd> 撤销</span></footer>
+  <footer class="workshop-footer"><i aria-hidden="true"></i> GateCar · PVC 视觉赛道</footer>
   <div id="notice" role="status" aria-live="polite" hidden></div>
   <dialog id="freePreview" role="dialog" aria-labelledby="freePreviewTitle">
     <header class="pv-header"><div><span class="pv-mark" aria-hidden="true">G</span><h2 id="freePreviewTitle">赛道库 · 自由预览</h2></div><div><button type="button" id="previewExportPng" disabled>导出赛道 PNG</button><button type="button" id="previewOpenCourse" hidden>在仿真中打开</button><button type="button" id="previewClose" autofocus>返回编辑</button></div></header>
